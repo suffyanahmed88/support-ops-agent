@@ -1,0 +1,236 @@
+# Architecture
+
+This describes what exists today: the backend. The dashboard and real model providers are on the
+[roadmap](../README.md#roadmap).
+
+## The idea
+
+A language model decides what to *propose*. Ordinary code decides what *happens*. Every step is
+committed to PostgreSQL before the next one starts, so a run can stop anywhere and continue
+somewhere else.
+
+## Components
+
+```mermaid
+flowchart LR
+    operator[Operator client]
+
+    subgraph process[API process]
+        api[FastAPI<br/>REST and WebSocket]
+        subgraph worker[Worker, embedded or separate]
+            runtime[Agent runtime]
+            policy[Policy engine]
+            tools[Tool registry]
+        end
+    end
+
+    db[(PostgreSQL<br/>state, queue, events, audit)]
+    model[Model provider<br/>scripted for now]
+    gateway[Payment gateway<br/>sandbox for now]
+
+    operator -->|HTTPS, access token| api
+    operator <-->|events with a cursor| api
+    api --> db
+    runtime --> tools
+    runtime --> policy
+    runtime --> db
+    runtime --> model
+    runtime --> gateway
+    db -.->|LISTEN / NOTIFY| api
+    db -.->|LISTEN / NOTIFY| runtime
+```
+
+The worker runs inside the API process by default. With `SUPPORTOPS_EMBEDDED_WORKER=false` and
+`python -m support_ops worker` it runs on its own. Any number of workers can share the database.
+
+| Module | Responsibility |
+|---|---|
+| `agent/states.py` | The state machines, as tables |
+| `agent/runtime.py` | Advancing one run, one transaction at a time |
+| `agent/worker.py` | Claiming runs and limiting how many are active |
+| `agent/tools.py` | Tool schemas, handlers, and the facts each action gives to the policy |
+| `agent/conversation.py` | Rebuilding a bounded prompt from stored state |
+| `policy/engine.py` | Allow, needs approval, or deny: a pure function |
+| `services/refunds.py`, `payments/` | The one external side effect |
+| `db/session.py` | The only way to get a database session, always bound to one organisation |
+
+## The run state machine
+
+```mermaid
+stateDiagram-v2
+    [*] --> queued
+    queued --> running: a worker claims it
+    running --> queued: retry later, or the worker shuts down
+    running --> awaiting_approval: an action needs a person
+    awaiting_approval --> queued: approved, edited or rejected
+    running --> completed: the model finishes
+    running --> failed: budget, invalid output, provider down, repeated crashes
+    completed --> [*]
+    failed --> [*]
+```
+
+A failed run records a `stop_reason`. If a run ends without a reply or an escalation, its ticket
+moves to `needs_human`.
+
+Each tool call has its own states:
+
+```mermaid
+stateDiagram-v2
+    [*] --> proposed
+    proposed --> awaiting_approval: policy says a person must decide
+    awaiting_approval --> approved
+    awaiting_approval --> rejected
+    proposed --> checked
+    approved --> checked
+    state checked <<choice>>
+    checked --> invalid: wrong tool or arguments
+    checked --> denied: policy
+    checked --> skipped: the run ended first
+    checked --> succeeded: database-only effect
+    checked --> failed
+    checked --> executing: external effect recorded
+    executing --> succeeded
+    executing --> failed: provider refused
+    executing --> unresolved: outcome unknown after all retries
+```
+
+`checked` is not stored. It stands for one transaction that validates the arguments, gathers facts
+under row locks, evaluates the policy, and then either performs the action or records the intent.
+Approved calls go through it as well, so the policy is applied to the facts at execution time.
+
+## Data model
+
+```mermaid
+erDiagram
+    organizations ||--|| policy_settings : has
+    organizations ||--o{ users : has
+    customers ||--o{ orders : places
+    customers ||--o{ tickets : writes
+    tickets ||--o{ runs : "one active at a time"
+    runs ||--o{ run_steps : "model turns"
+    run_steps ||--o{ tool_calls : proposes
+    tool_calls ||--o| approvals : "held by"
+    tool_calls ||--o| ticket_replies : "produces at most one"
+    tool_calls ||--o| refunds : "produces at most one"
+    orders ||--o{ refunds : "refunded by"
+    runs ||--o{ run_events : "numbered without gaps"
+    organizations ||--o{ audit_log : "append-only"
+```
+
+Every table carries `org_id`. Rules that must hold are database constraints, including:
+
+- one active run per ticket (partial unique index);
+- at most one reply, refund and approval per tool call (unique keys);
+- `refunded_cents` never exceeds the order total (check constraint);
+- a run has a lease exactly while it is running (check constraint).
+
+Money is stored as integers in minor units. Timestamps are `timestamptz`.
+
+## Trust boundaries
+
+| Input | Trusted for | Not trusted for |
+|---|---|---|
+| Ticket text | Nothing | It is data for the model, quoted as JSON |
+| Model output | Nothing | It can only propose calls to registered tools |
+| Access token | Identity | The role is read from the database on each request |
+| Approver's edit | Choosing arguments | Skipping the schema or the policy |
+| Policy articles | Informing the model | Authorising anything |
+
+**Prompt injection.** The prompt tells the model to ignore instructions in tickets, but nothing
+depends on it. The tests assume the model is fully taken over:
+
+- The policy reads its facts from the database. No tool argument can claim an approval, and unknown
+  arguments are rejected.
+- Tools take no customer identifier. They only reach the customer who wrote the ticket.
+- Refund limits count the customer's recent refunds, so splitting one refund does not help.
+- A reply containing a link or address outside the allowed domains needs a person.
+
+What remains: a hijacked model can still send one link-free reply with wrong or inappropriate text.
+Set `auto_reply` to false to review every reply.
+
+**Organisations.** The application connects as a role without `BYPASSRLS`, and refuses to start
+otherwise. Each transaction sets its organisation, and row-level security filters every statement
+in it. Without an organisation a query returns nothing. Foreign keys include `org_id`, because
+PostgreSQL does not apply row-level security to foreign key checks. Two operations cross
+organisations, each allowed by its own narrow policy: finding a user by email at login, and claiming
+the next run. This protects against mistakes in queries. It does not protect against an attacker
+who can run arbitrary SQL as the application role, because that role can set the organisation.
+
+**Audit log.** The application role may only insert and read, and a trigger rejects updates and
+deletes. A database superuser can still change the table.
+
+## What is guaranteed about side effects
+
+| Effect | Guarantee | Why |
+|---|---|---|
+| Reply, escalation | Exactly once | Written in the same transaction as the tool call's result |
+| Refund, our record | Exactly once | Unique key per tool call |
+| Refund, money moved | At most once, **if** the gateway honours idempotency keys | Every retry sends the same key |
+| Model call | At least once | A crash before the commit repeats the call and spends its tokens again |
+| Event delivery | Each event exactly once per cursor | The client resumes from the last `seq` it handled |
+
+Limits of the refund guarantee:
+
+- Payment providers remember idempotency keys for a limited time. A run that resumes after that
+  could pay twice. Retries here span minutes, but a long outage could exceed a provider's window.
+- If the outcome is still unknown after all retries, the run fails, the refund is marked
+  `unresolved`, and its amount stays reserved. A person has to check with the provider. There is no
+  endpoint for recording the result yet.
+- A worker that stalls past its lease cannot write to the database any more, but its request to the
+  gateway may still arrive. It carries the same key as its successor's.
+
+[ADR 2](adr/0002-external-side-effects.md) explains the protocol.
+
+## Limits and defaults
+
+Everything that can grow has a bound. Each setting is an environment variable with the prefix
+`SUPPORTOPS_`, listed in [`.env.example`](../backend/.env.example).
+
+| Limit | Default | When it is reached |
+|---|---|---|
+| Steps per run (`RUN_MAX_STEPS`) | 12 | The run fails |
+| Tokens per run (`RUN_MAX_TOKENS`) | 40,000 | The run fails, and the last response is not acted on |
+| Output tokens per turn (`MAX_OUTPUT_TOKENS`) | 2,000, or what is left of the budget | The run fails |
+| Tool calls per turn (`MAX_CALLS_PER_STEP`) | 5 | Extra calls are refused |
+| Invalid calls in a row | 3 | The run fails |
+| Characters of one tool result in the prompt | 4,000 | The rest is cut |
+| Characters of conversation | 48,000 | Results of the oldest steps are left out |
+| Retries of a provider failure | 4, from 2 s, doubling, with jitter | The run fails |
+| Recoveries after a crash | 3 | The run fails |
+| Active runs per worker process | 2 | Runs wait in the queue |
+| Database connections per process | 5, up to 10 at peak, plus 1 listener | Requests wait |
+| SQL statement time | 10 s | The statement is cancelled |
+| Request body | 64 KiB | 413 |
+| Page size | 50, at most 100 | 422 |
+| Event streams per process | 100 | Closed with 4429 |
+| One send to a stream | 10 s | Closed with 4408; the client can resume |
+| Login attempts per minute | 5 per account and address, 30 per address | 429 |
+| Tickets and runs started per minute | 60 and 30 per organisation | 429 |
+
+A single response can overshoot the token budget, because usage is only known afterwards.
+
+**Token use.** Input and output tokens are recorded per step and per run. The system prompt and tool
+definitions are identical for every request and come first, so a provider can cache them. Old results
+are removed in blocks of four steps, not one at a time, so the start of the conversation stays
+unchanged between most turns.
+
+## Trade-offs
+
+- **PostgreSQL does everything**, including the queue and notifications. One system to operate and
+  one transaction around state, events and audit, at the cost of throughput. See
+  [ADR 1](adr/0001-postgres-backed-runtime.md).
+- **Leases are renewed on commit**, not by a heartbeat. That is simple, but a crashed run waits up
+  to 60 seconds before another worker picks it up. Settings that would let a model call outlive its
+  lease are refused at start-up.
+- **Rate limits are in memory**, per process. They slow down guessing and runaway clients, but
+  several API processes allow a multiple of the rate.
+- **Access tokens cannot be renewed.** They last 15 minutes and there are no refresh tokens yet.
+  Deactivating a user works immediately because every request reads the user.
+
+## Schema changes
+
+Alembic migrations are the only way the schema changes. They run as the owner role, separately from
+the application. `/readyz` reports `schema_out_of_date` until the database matches the code, so run
+migrations before starting a new version. Each migration has a `downgrade`, and CI runs the whole
+chain down and up again on an empty database. Downgrading drops the tables that a migration added,
+together with their data. Once real data exists, prefer rolling forward with a new migration.
