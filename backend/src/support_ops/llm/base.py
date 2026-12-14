@@ -6,8 +6,9 @@ conversation), which is what provider-side prompt caching needs.
 """
 
 from dataclasses import dataclass, field
+from decimal import Decimal
 from enum import StrEnum
-from typing import Any, Protocol
+from typing import Any, ClassVar, Protocol
 
 from support_ops.db.base import JsonObject
 
@@ -37,6 +38,8 @@ class UserMessage:
 class AssistantMessage:
     text: str
     tool_calls: tuple[ModelToolCall, ...]
+    # What the provider returned as ``ModelResponse.state`` for this turn.
+    state: JsonObject | None = None
 
 
 @dataclass(frozen=True)
@@ -60,12 +63,17 @@ class ModelRequest:
 class FinishReason(StrEnum):
     COMPLETE = "complete"
     TRUNCATED = "truncated"
+    REFUSED = "refused"
 
 
 @dataclass(frozen=True)
 class Usage:
+    """Tokens of one call. ``input_tokens`` counts everything sent, cached or not."""
+
     input_tokens: int
     output_tokens: int
+    cache_read_tokens: int = 0
+    cache_write_tokens: int = 0
 
 
 @dataclass(frozen=True)
@@ -74,20 +82,54 @@ class ModelResponse:
     usage: Usage
     tool_calls: tuple[ModelToolCall, ...] = field(default=())
     finish_reason: FinishReason = FinishReason.COMPLETE
+    # None when the price of the model is not known.
+    cost_usd: Decimal | None = None
+    # Opaque to the runtime, which stores it and hands it back with the turn.
+    state: JsonObject | None = None
 
 
-class ModelUnavailableError(Exception):
+class ModelError(Exception):
+    """A call that produced no turn. The message must be safe to log."""
+
+    reason: ClassVar[str]
+
+
+class ModelUnavailableError(ModelError):
     """A temporary failure, such as rate limiting or an outage. The runtime retries it."""
 
+    reason = "model_unavailable"
 
-class ModelRejectedError(Exception):
-    """The provider refused the request, and repeating it would not help."""
+    def __init__(self, message: str = "", *, retry_after: float | None = None) -> None:
+        super().__init__(message)
+        self.retry_after = retry_after
+
+
+class ModelProtocolError(ModelUnavailableError):
+    """The answer did not have the documented shape. A repeated call may well be fine."""
+
+    reason = "model_response_invalid"
+
+
+class ModelRejectedError(ModelError):
+    """The provider rejected the request, and repeating it would not help."""
+
+    reason = "model_rejected_request"
+
+
+class ModelAccessError(ModelRejectedError):
+    """The credentials, the account or its permissions are the problem."""
+
+    reason = "model_access_denied"
 
 
 class ModelProvider(Protocol):
     @property
-    def name(self) -> str: ...
+    def name(self) -> str:
+        """Identifies the service and the model, for example ``anthropic/claude-opus-5-5``."""
+        ...
 
     async def generate(self, request: ModelRequest) -> ModelResponse:
         """Produce the next turn. The runtime enforces the timeout by cancelling this call."""
         ...
+
+    async def close(self) -> None: ...

@@ -2,6 +2,7 @@
 
 import uuid
 from datetime import datetime
+from decimal import Decimal
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Query
@@ -36,6 +37,8 @@ class RunSummary(_FromRow):
     input_tokens: int
     output_tokens: int
     max_tokens: int
+    # An estimate. Null when the price of the model is not known.
+    cost_usd: Decimal | None
     last_event_seq: int
     created_at: datetime
     finished_at: datetime | None
@@ -51,11 +54,18 @@ class ToolCallResponse(_FromRow):
     result: dict[str, Any] | None
 
 
-class StepResponse(BaseModel):
+class _Step(_FromRow):
     position: int
     text: str
+    provider: str
     input_tokens: int
     output_tokens: int
+    cache_read_tokens: int
+    cache_write_tokens: int
+    cost_usd: Decimal | None
+
+
+class StepResponse(_Step):
     tool_calls: list[ToolCallResponse]
 
 
@@ -119,13 +129,7 @@ async def get_run(run_id: uuid.UUID, _: Viewer, session: SnapshotDep) -> RunDeta
     return RunDetail(
         **RunSummary.model_validate(run).model_dump(),
         steps=[
-            StepResponse(
-                position=step.position,
-                text=step.text,
-                input_tokens=step.input_tokens,
-                output_tokens=step.output_tokens,
-                tool_calls=calls[step.id],
-            )
+            StepResponse(**_Step.model_validate(step).model_dump(), tool_calls=calls[step.id])
             for step in steps
         ],
     )

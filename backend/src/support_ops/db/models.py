@@ -2,10 +2,12 @@
 
 import uuid
 from datetime import datetime
+from decimal import Decimal
 from enum import StrEnum
 from typing import Any
 
 from sqlalchemy import (
+    JSON,
     BigInteger,
     CheckConstraint,
     Computed,
@@ -13,6 +15,7 @@ from sqlalchemy import (
     ForeignKeyConstraint,
     Identity,
     Index,
+    Numeric,
     String,
     Text,
     TextClause,
@@ -32,6 +35,9 @@ from support_ops.agent.states import (
     check_transition,
 )
 from support_ops.db.base import Base, CreatedAt, JsonObject, OrgScoped, str_enum
+
+PROVIDER_NAME_LENGTH = 120
+COST = Numeric(16, 10)
 
 
 class Role(StrEnum):
@@ -261,7 +267,7 @@ class Run(Base, OrgScoped, CreatedAt):
     id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
     ticket_id: Mapped[uuid.UUID]
     created_by: Mapped[uuid.UUID]
-    provider: Mapped[str] = mapped_column(String(80))
+    provider: Mapped[str] = mapped_column(String(PROVIDER_NAME_LENGTH))
     status: Mapped[RunStatus] = mapped_column(
         str_enum(RunStatus, "status"), default=RunStatus.QUEUED
     )
@@ -274,6 +280,8 @@ class Run(Base, OrgScoped, CreatedAt):
     steps_used: Mapped[int] = mapped_column(default=0)
     input_tokens: Mapped[int] = mapped_column(default=0)
     output_tokens: Mapped[int] = mapped_column(default=0)
+    # An estimate from list prices. None once any turn had an unknown price.
+    cost_usd: Mapped[Decimal | None] = mapped_column(COST, default=Decimal(0))
     consecutive_invalid_calls: Mapped[int] = mapped_column(default=0)
     # Temporary failures since the last progress, and times a lease ran out.
     retries: Mapped[int] = mapped_column(default=0)
@@ -307,8 +315,18 @@ class RunStep(Base, OrgScoped, CreatedAt):
     run_id: Mapped[uuid.UUID]
     position: Mapped[int]
     text: Mapped[str] = mapped_column(Text)
+    # Can differ from the run's, which names what was configured when it was queued.
+    provider: Mapped[str] = mapped_column(String(PROVIDER_NAME_LENGTH))
     input_tokens: Mapped[int]
     output_tokens: Mapped[int]
+    cache_read_tokens: Mapped[int] = mapped_column(default=0)
+    cache_write_tokens: Mapped[int] = mapped_column(default=0)
+    cost_usd: Mapped[Decimal | None] = mapped_column(COST)
+    # Kept for the provider only. JSON, because JSONB cannot hold every string and the
+    # turn has to go back unchanged.
+    provider_state: Mapped[JsonObject | None] = mapped_column(
+        JSON(none_as_null=True), deferred=True
+    )
 
 
 class ToolCall(Base, OrgScoped, CreatedAt):

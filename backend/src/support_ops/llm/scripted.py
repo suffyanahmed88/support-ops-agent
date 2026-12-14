@@ -6,6 +6,7 @@ request, so a run that resumes in another process continues at the right place.
 
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
+from decimal import Decimal
 from typing import Any
 
 from support_ops.llm.base import (
@@ -31,7 +32,7 @@ class Script:
 
 
 def say(text: str, *, usage: Usage = SIMULATED_USAGE) -> ModelResponse:
-    return ModelResponse(text=text, usage=usage)
+    return ModelResponse(text=text, usage=usage, cost_usd=Decimal(0))
 
 
 def call(*calls: tuple[str, Any], text: str = "", usage: Usage = SIMULATED_USAGE) -> ModelResponse:
@@ -40,7 +41,7 @@ def call(*calls: tuple[str, Any], text: str = "", usage: Usage = SIMULATED_USAGE
         ModelToolCall(id=f"call_{index}", name=name, arguments=arguments)
         for index, (name, arguments) in enumerate(calls)
     )
-    return ModelResponse(text=text, usage=usage, tool_calls=tool_calls)
+    return ModelResponse(text=text, usage=usage, tool_calls=tool_calls, cost_usd=Decimal(0))
 
 
 class ScriptedProvider:
@@ -62,3 +63,6 @@ class ScriptedProvider:
             return say("The script has ended.")
         turn = turns[position]
         return turn(request) if callable(turn) else turn
+
+    async def close(self) -> None:
+        pass

@@ -20,6 +20,7 @@ import structlog
 from sqlalchemy import func, select
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import undefer
 
 from support_ops.agent.conversation import SYSTEM_PROMPT, Turn, build_conversation
 from support_ops.agent.states import OPEN_CALL_STATUSES, CallStatus, RunStatus
@@ -64,6 +65,9 @@ from support_ops.services.policy_rules import load_rules
 from support_ops.text import storable
 
 logger = get_logger(__name__)
+
+# A provider may ask for a longer pause than our own backoff, but not for any length.
+MAX_PROVIDER_PAUSE_SECONDS = 900.0
 
 
 @dataclass(frozen=True)
@@ -127,7 +131,11 @@ class AgentRuntime:
                 await self._fail(session, run, "step_budget_exhausted")
                 return False
             else:
-                request = await self._build_request(session, run)
+                affordable = await self._build_request(session, run)
+                if affordable is None:
+                    await self._fail(session, run, "token_budget_exhausted")
+                    return False
+                request = affordable
         if call is not None and refund is not None:
             return await self._send_refund(lease, call.id, refund)
         return await self._take_model_turn(lease, request)
@@ -153,11 +161,20 @@ class AgentRuntime:
 
     # Model turns
 
-    async def _build_request(self, session: AsyncSession, run: Run) -> ModelRequest:
+    async def _build_request(self, session: AsyncSession, run: Run) -> ModelRequest | None:
+        """The next request, or None if the budget cannot pay for it."""
         ticket = await session.get_one(Ticket, run.ticket_id)
-        steps = await session.scalars(
-            select(RunStep).where(RunStep.run_id == run.id).order_by(RunStep.position)
-        )
+        steps = (
+            await session.scalars(
+                select(RunStep)
+                .where(RunStep.run_id == run.id)
+                .order_by(RunStep.position)
+                .options(undefer(RunStep.provider_state))
+            )
+        ).all()
+        # A conversation grows, so the next prompt will be about as long as the last or longer.
+        if steps and steps[-1].input_tokens >= _tokens_left(run):
+            return None
         calls: dict[uuid.UUID, list[ToolCall]] = {}
         for call in await session.scalars(
             select(ToolCall).where(ToolCall.run_id == run.id).order_by(ToolCall.position)
@@ -179,15 +196,20 @@ class AgentRuntime:
         try:
             async with asyncio.timeout(self._settings.model_timeout_seconds):
                 response = await self._provider.generate(request)
-        except (ModelUnavailableError, TimeoutError) as error:
-            logger.warning("model.unavailable", error=type(error).__name__)
+        except TimeoutError:
+            logger.warning("model.timeout")
             async with self._locked(lease) as (session, run):
-                await self._retry_later(session, run, "model_unavailable")
+                await self._retry_later(session, run, ModelUnavailableError.reason)
+            return False
+        except ModelUnavailableError as error:
+            logger.warning("model.unavailable", reason=error.reason, error=str(error))
+            async with self._locked(lease) as (session, run):
+                await self._retry_later(session, run, error.reason, error.retry_after)
             return False
         except ModelRejectedError as error:
-            logger.warning("model.rejected", error=str(error))
+            logger.warning("model.rejected", reason=error.reason, error=str(error))
             async with self._locked(lease) as (session, run):
-                await self._fail(session, run, "model_rejected_request")
+                await self._fail(session, run, error.reason)
             return False
 
         async with self._locked(lease) as (session, run):
@@ -201,14 +223,23 @@ class AgentRuntime:
             run_id=run.id,
             position=run.steps_used,
             text=storable(response.text),
+            provider=self._provider.name,
             input_tokens=response.usage.input_tokens,
             output_tokens=response.usage.output_tokens,
+            cache_read_tokens=response.usage.cache_read_tokens,
+            cache_write_tokens=response.usage.cache_write_tokens,
+            cost_usd=response.cost_usd,
+            provider_state=response.state,
         )
         session.add(step)
         await session.flush()
         run.steps_used += 1
         run.input_tokens += response.usage.input_tokens
         run.output_tokens += response.usage.output_tokens
+        if run.cost_usd is None or response.cost_usd is None:
+            run.cost_usd = None
+        else:
+            run.cost_usd += response.cost_usd
         run.retries = 0
         record_event(
             session,
@@ -222,6 +253,9 @@ class AgentRuntime:
         )
         if response.finish_reason is FinishReason.TRUNCATED:
             await self._fail(session, run, "model_output_truncated")
+            return
+        if response.finish_reason is FinishReason.REFUSED:
+            await self._fail(session, run, "model_refused")
             return
         if not response.tool_calls:
             await self._complete(session, run, step.text)
@@ -430,8 +464,10 @@ class AgentRuntime:
 
     # Endings
 
-    async def _retry_later(self, session: AsyncSession, run: Run, reason: str) -> None:
-        """Requeue with exponential backoff, or give up."""
+    async def _retry_later(
+        self, session: AsyncSession, run: Run, reason: str, pause_seconds: float | None = None
+    ) -> None:
+        """Requeue with exponential backoff, or give up. ``pause_seconds`` can only lengthen it."""
         run.retries += 1
         if run.retries > self._settings.max_retries:
             await self._fail(session, run, reason)
@@ -439,6 +475,7 @@ class AgentRuntime:
         backoff = self._settings.retry_base_seconds * 2 ** (run.retries - 1)
         # Jitter keeps runs that failed together from retrying together.
         delay = backoff * random.uniform(0.5, 1)  # noqa: S311
+        delay = max(delay, min(pause_seconds or 0, MAX_PROVIDER_PAUSE_SECONDS))
         run.available_at = func.now() + timedelta(seconds=delay)
         run.move_to(RunStatus.QUEUED)
         record_event(session, run, "run.retry_scheduled", reason=reason, attempt=run.retries)

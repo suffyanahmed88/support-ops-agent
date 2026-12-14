@@ -86,6 +86,7 @@ def _render(
                     ModelToolCall(id=str(call.id), name=call.tool_name, arguments=call.arguments)
                     for call in turn.calls
                 ),
+                state=turn.step.provider_state,
             )
         )
         messages.extend(

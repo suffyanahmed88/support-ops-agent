@@ -1,4 +1,5 @@
 import asyncio
+from decimal import Decimal
 
 import httpx
 
@@ -51,6 +52,8 @@ async def test_a_run_shows_every_step(
 
     assert [step["input_tokens"] for step in detail["steps"]] == [400, 400]
     assert detail["steps"][0]["tool_calls"][0]["policy_rule"] == "read.allowed"
+    assert "provider_state" not in detail["steps"][0]
+    assert (Decimal(detail["cost_usd"]), detail["steps"][0]["provider"]) == (Decimal(0), "scripted")
     assert [event["seq"] for event in events] == list(range(3, detail["last_event_seq"] + 1))
     assert [item["id"] for item in listed["items"]] == [str(run.id)]
 

@@ -1,5 +1,7 @@
 import asyncio
 import json
+from dataclasses import replace
+from decimal import Decimal
 from typing import Any
 
 import pytest
@@ -149,6 +151,25 @@ async def test_the_output_limit_shrinks_with_the_remaining_budget(harness: Harne
     assert [r.max_output_tokens for r in provider.requests] == [1_000, 1_000 - spent]
 
 
+async def test_a_turn_the_budget_cannot_cover_is_not_started(harness: Harness) -> None:
+    provider = RecordingProvider([call(("get_customer", {}))] * 5)
+    run_id = await harness.start(run_max_tokens=1_200)
+    await harness.worker(provider).run_until_idle()
+
+    # After two turns 280 tokens are left, and the last prompt alone took 400.
+    assert len(provider.requests) == 2
+    assert (await harness.run(run_id)).stop_reason == "token_budget_exhausted"
+
+
+async def test_the_cost_of_a_run_is_unknown_once_one_turn_has_no_price(harness: Harness) -> None:
+    priced = replace(call(("get_customer", {})), cost_usd=Decimal("0.0000000001"))
+
+    known = await harness.play([priced, priced, say("Done.")])
+    unknown = await harness.play([priced, replace(say("Done."), cost_usd=None)])
+
+    assert (known.cost_usd, unknown.cost_usd) == (Decimal("0.0000000002"), None)
+
+
 async def test_extra_calls_in_one_turn_are_refused(harness: Harness) -> None:
     run = await harness.play([call(*[("get_customer", {})] * 7), say("Done.")])
 
@@ -156,17 +177,20 @@ async def test_extra_calls_in_one_turn_are_refused(harness: Harness) -> None:
     assert statuses == [CallStatus.SUCCEEDED] * 5 + [CallStatus.INVALID] * 2
 
 
-async def test_a_truncated_response_is_not_acted_on(harness: Harness) -> None:
+async def test_a_truncated_or_refused_turn_is_not_acted_on(harness: Harness) -> None:
     truncated = ModelResponse(
         text="",
         usage=SIMULATED_USAGE,
         tool_calls=REPLY.tool_calls,
         finish_reason=FinishReason.TRUNCATED,
     )
-    run = await harness.play([truncated])
+    cut_off = await harness.play([truncated])
+    refused = await harness.play([replace(truncated, finish_reason=FinishReason.REFUSED)])
 
-    assert run.stop_reason == "model_output_truncated"
-    assert await harness.calls(run.id) == []
+    assert cut_off.stop_reason == "model_output_truncated"
+    assert refused.stop_reason == "model_refused"
+    assert refused.output_tokens == SIMULATED_USAGE.output_tokens
+    assert await harness.calls(cut_off.id) + await harness.calls(refused.id) == []
 
 
 async def test_old_tool_results_are_dropped_when_the_conversation_grows(harness: Harness) -> None:
