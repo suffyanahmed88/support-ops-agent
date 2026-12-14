@@ -11,7 +11,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from support_ops.agent.runtime import AgentRuntime
 from support_ops.agent.tools import default_tools
 from support_ops.agent.worker import Worker
-from support_ops.api import auth, health, policy, runs, tickets
+from support_ops.api import approvals, audit, auth, health, policy, runs, tickets
 from support_ops.api.deps import AppState
 from support_ops.api.middleware import RequestContextMiddleware
 from support_ops.api.problems import install_error_handlers
@@ -82,6 +82,7 @@ def create_app(
                 ticket_intake=RateLimiter(settings.tickets_per_minute),
                 run_starts=RateLimiter(settings.runs_per_minute),
                 provider_name=model.name,
+                tools=default_tools(),
             )
             if not settings.embedded_worker:
                 yield
@@ -112,7 +113,7 @@ def create_app(
         security_headers=not development,
     )
     install_error_handlers(app)
-    for module in (health, auth, tickets, runs, policy):
+    for module in (health, auth, tickets, runs, approvals, policy, audit):
         app.include_router(module.router)
     return app
 

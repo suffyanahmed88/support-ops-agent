@@ -9,6 +9,7 @@ from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.requests import HTTPConnection
 
+from support_ops.agent.tools import ToolRegistry
 from support_ops.auth.principal import Principal, load_principal
 from support_ops.auth.tokens import TokenService
 from support_ops.config import Settings
@@ -30,6 +31,7 @@ class AppState:
     ticket_intake: RateLimiter
     run_starts: RateLimiter
     provider_name: str
+    tools: ToolRegistry
 
 
 def get_state(connection: HTTPConnection) -> AppState:

@@ -317,7 +317,9 @@ class AgentRuntime:
             audit("action.held_for_approval")
             self._request_approval(session, run, call, decision.reason)
         else:
-            status = await self._execute(session, run, call, tool, context, arguments)
+            # Otherwise the model would tell the customer about what it proposed.
+            edit = {"changed_by_a_person": raw} if approval is not None and approval.edited else {}
+            status = await self._execute(session, run, call, tool, context, arguments, edit)
             audit(f"action.{status.value}")
 
     async def _execute(
@@ -328,6 +330,7 @@ class AgentRuntime:
         tool: Tool[Any],
         context: ToolContext,
         arguments: Any,
+        edit: JsonObject,
     ) -> CallStatus:
         try:
             # The savepoint undoes a half-finished tool while keeping the record of the call.
@@ -339,7 +342,7 @@ class AgentRuntime:
                     session, run, "tool.executing", call_id=str(call.id), tool=call.tool_name
                 )
                 return CallStatus.EXECUTING
-            status = CallStatus.SUCCEEDED
+            status, result = CallStatus.SUCCEEDED, result | edit
         except DBAPIError as error:
             if error.connection_invalidated:
                 raise
