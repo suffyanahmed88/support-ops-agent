@@ -8,6 +8,18 @@ from support_ops.auth.tokens import TokenService
 from support_ops.config import Settings
 from support_ops.db.models import Customer, Order, OrderStatus, Organization, Role, User
 from support_ops.db.session import Database
+from support_ops.policy.engine import Rules
+from support_ops.services.policy_rules import add_rules
+
+RULES = Rules(
+    auto_refund_limit_cents=2_000,
+    refund_window_days=30,
+    max_refund_cents=50_000,
+    max_order_age_days=90,
+    auto_reply=True,
+    max_auto_replies_per_run=1,
+    allowed_link_domains=frozenset({"help.example"}),
+)
 
 
 @dataclass(frozen=True)
@@ -16,10 +28,12 @@ class Org:
     slug: str
 
 
-async def create_org(db: Database, slug: str) -> Org:
+async def create_org(db: Database, slug: str, rules: Rules = RULES) -> Org:
     org = Organization(id=uuid.uuid4(), slug=slug, name=slug.title(), currency="USD")
     async with db.org_session(org.id) as session:
         session.add(org)
+        await session.flush()
+        add_rules(session, org.id, rules)
     return Org(id=org.id, slug=slug)
 
 

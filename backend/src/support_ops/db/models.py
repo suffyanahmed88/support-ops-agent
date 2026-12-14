@@ -8,6 +8,7 @@ from sqlalchemy import (
     BigInteger,
     CheckConstraint,
     Computed,
+    ForeignKey,
     ForeignKeyConstraint,
     Identity,
     Index,
@@ -16,7 +17,7 @@ from sqlalchemy import (
     UniqueConstraint,
     func,
 )
-from sqlalchemy.dialects.postgresql import TSVECTOR
+from sqlalchemy.dialects.postgresql import ARRAY, TSVECTOR
 from sqlalchemy.orm import Mapped, mapped_column
 
 from support_ops.db.base import Base, CreatedAt, JsonObject, OrgScoped, str_enum
@@ -160,3 +161,28 @@ class Ticket(Base, OrgScoped, CreatedAt):
     )
     assigned_team: Mapped[str | None] = mapped_column(String(40))
     escalation_summary: Mapped[str | None] = mapped_column(Text)
+
+
+class PolicySettings(Base):
+    """One row per organisation. Columns mirror ``policy.engine.Rules``."""
+
+    __tablename__ = "policy_settings"
+    __table_args__ = (
+        CheckConstraint(
+            "auto_refund_limit_cents >= 0 AND auto_refund_limit_cents <= max_refund_cents",
+            name="limits_ordered",
+        ),
+        CheckConstraint(
+            "refund_window_days >= 1 AND max_order_age_days >= 0 AND max_auto_replies_per_run >= 0",
+            name="values_in_range",
+        ),
+    )
+
+    org_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("organizations.id"), primary_key=True)
+    auto_refund_limit_cents: Mapped[int] = mapped_column(BigInteger)
+    max_refund_cents: Mapped[int] = mapped_column(BigInteger)
+    refund_window_days: Mapped[int]
+    max_order_age_days: Mapped[int]
+    auto_reply: Mapped[bool]
+    max_auto_replies_per_run: Mapped[int]
+    allowed_link_domains: Mapped[list[str]] = mapped_column(ARRAY(String(253)))
