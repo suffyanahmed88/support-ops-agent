@@ -6,8 +6,6 @@ from typing import Any
 
 from sqlalchemy import select, text
 
-from support_ops.agent.runtime import AgentRuntime
-from support_ops.agent.tools import default_tools
 from support_ops.agent.worker import Worker
 from support_ops.auth.principal import Principal
 from support_ops.config import Settings
@@ -16,6 +14,9 @@ from support_ops.db.models import Role, Run, RunEvent, Ticket, ToolCall
 from support_ops.db.session import Database
 from support_ops.llm.base import ModelProvider, ModelRequest, ModelResponse
 from support_ops.llm.scripted import ScriptedProvider, Turn
+from support_ops.main import build_worker
+from support_ops.payments.gateway import PaymentGateway
+from support_ops.payments.sandbox import SandboxGateway
 from support_ops.services.runs import start_run
 
 from .factories import Tenant
@@ -43,9 +44,11 @@ class Harness:
         user = self.tenant.users[role]
         return Principal(user_id=user.id, org_id=user.org_id, role=role)
 
-    def worker(self, provider: ModelProvider, **changes: Any) -> Worker:
+    def worker(
+        self, provider: ModelProvider, gateway: PaymentGateway | None = None, **changes: Any
+    ) -> Worker:
         settings = self.settings.model_copy(update=changes)
-        return Worker(self.db, AgentRuntime(self.db, provider, default_tools(), settings), settings)
+        return build_worker(self.db, settings, provider, gateway or SandboxGateway(self.db))
 
     async def start(self, body: str = "My mug arrived broken.", **budgets: int) -> uuid.UUID:
         """Open a ticket and queue a run for it."""

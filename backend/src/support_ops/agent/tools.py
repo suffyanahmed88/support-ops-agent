@@ -29,7 +29,8 @@ from support_ops.db.models import (
     TicketStatus,
 )
 from support_ops.llm.base import ToolSpec
-from support_ops.policy.engine import Action, Escalate, Read, Reply
+from support_ops.policy.engine import Action, Escalate, Read, Reply, Rules
+from support_ops.services import refunds
 
 
 class InvalidArgumentsError(Exception):
@@ -40,16 +41,13 @@ class InvalidArgumentsError(Exception):
         self.problems = problems
 
 
-class ToolFailedError(Exception):
-    """The tool could not do what was asked. The message is shown to the model."""
-
-
 @dataclass(frozen=True)
 class ToolContext:
     session: AsyncSession
     run: Run
     ticket: Ticket
     call_id: uuid.UUID
+    rules: Rules
 
 
 class ToolArguments(BaseModel):
@@ -64,8 +62,10 @@ class Tool[ArgsT: ToolArguments]:
     arguments: type[ArgsT]
     # Collects from the database the facts that the policy needs.
     describe: Callable[[ToolContext, ArgsT], Awaitable[Action]]
-    # Runs in the same transaction that records the result.
-    execute: Callable[[ToolContext, ArgsT], Awaitable[JsonObject]]
+    # Runs in the same transaction that authorises the call and records the result. None
+    # means the effect is external: the tool only recorded the intent, and the runtime
+    # carries it out after the commit.
+    execute: Callable[[ToolContext, ArgsT], Awaitable[JsonObject | None]]
 
     def parse(self, raw: Any) -> ArgsT:
         try:
@@ -126,6 +126,7 @@ async def _list_orders(context: ToolContext, _: NoArguments) -> JsonObject:
                 "status": order.status.value,
                 "placed_on": order.placed_at.date().isoformat(),
                 "total_cents": order.total_cents,
+                "refundable_cents": order.total_cents - order.refunded_cents,
             }
             for order in orders
         ],
@@ -185,6 +186,33 @@ async def _send_reply(context: ToolContext, arguments: SendReplyArguments) -> Js
     return {"status": "recorded"}
 
 
+class IssueRefundArguments(ToolArguments):
+    order_number: str = Field(min_length=1, max_length=40)
+    amount_cents: int = Field(ge=1, le=100_000_000, description="In minor currency units.")
+    reason: str = Field(min_length=1, max_length=500, description="Shown to the approver.")
+
+
+async def _describe_refund(context: ToolContext, arguments: IssueRefundArguments) -> Action:
+    return await refunds.describe(
+        context.session,
+        context.ticket.customer_id,
+        order_number=arguments.order_number,
+        amount_cents=arguments.amount_cents,
+        window_days=context.rules.refund_window_days,
+    )
+
+
+async def _issue_refund(context: ToolContext, arguments: IssueRefundArguments) -> None:
+    await refunds.reserve(
+        context.session,
+        context.ticket.customer_id,
+        context.call_id,
+        order_number=arguments.order_number,
+        amount_cents=arguments.amount_cents,
+        reason=arguments.reason,
+    )
+
+
 class Team(StrEnum):
     BILLING = "billing"
     SHIPPING = "shipping"
@@ -240,6 +268,13 @@ def default_tools() -> ToolRegistry:
                 arguments=SendReplyArguments,
                 describe=_describe_reply,
                 execute=_send_reply,
+            ),
+            Tool(
+                name="issue_refund",
+                description="Refund all or part of one of this customer's orders.",
+                arguments=IssueRefundArguments,
+                describe=_describe_refund,
+                execute=_issue_refund,
             ),
             Tool(
                 name="escalate",

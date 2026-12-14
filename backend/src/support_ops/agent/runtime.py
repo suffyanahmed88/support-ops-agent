@@ -2,7 +2,8 @@
 
 A run advances in small transactions. Each one locks the run, checks that this worker
 still holds the lease, does one thing and commits the result together with its event and
-audit entry. No transaction is open during a model call. A worker can therefore stop or
+audit entry. No transaction is open during a call to the model or the payment provider.
+A worker can therefore stop or
 crash at any point, and the next one continues from what was committed.
 """
 
@@ -26,7 +27,6 @@ from support_ops.agent.tools import (
     InvalidArgumentsError,
     Tool,
     ToolContext,
-    ToolFailedError,
     ToolRegistry,
 )
 from support_ops.config import Settings
@@ -50,7 +50,14 @@ from support_ops.llm.base import (
     ModelUnavailableError,
 )
 from support_ops.logging import get_logger
+from support_ops.payments.gateway import (
+    GatewayUnavailableError,
+    PaymentGateway,
+    RefundRejectedError,
+    RefundRequest,
+)
 from support_ops.policy.engine import Outcome, Read, evaluate
+from support_ops.services import refunds
 from support_ops.services.audit import Actor, record_audit
 from support_ops.services.events import record_event
 from support_ops.services.policy_rules import load_rules
@@ -73,10 +80,16 @@ class LeaseLostError(Exception):
 
 class AgentRuntime:
     def __init__(
-        self, db: Database, provider: ModelProvider, tools: ToolRegistry, settings: Settings
+        self,
+        db: Database,
+        provider: ModelProvider,
+        gateway: PaymentGateway,
+        tools: ToolRegistry,
+        settings: Settings,
     ) -> None:
         self._db = db
         self._provider = provider
+        self._gateway = gateway
         self._tools = tools
         self._settings = settings
 
@@ -103,13 +116,19 @@ class AgentRuntime:
                 .order_by(ToolCall.position)
                 .limit(1)
             )
-            if call is not None:
+            refund = None
+            if call is not None and call.status is CallStatus.EXECUTING:
+                refund = await refunds.pending_request(session, call.id)
+            elif call is not None:
                 await self._handle_call(session, run, call)
                 return run.status is RunStatus.RUNNING
-            if run.steps_used >= run.max_steps:
+            elif run.steps_used >= run.max_steps:
                 await self._fail(session, run, "step_budget_exhausted")
                 return False
-            request = await self._build_request(session, run)
+            else:
+                request = await self._build_request(session, run)
+        if call is not None and refund is not None:
+            return await self._send_refund(lease, call.id, refund)
         return await self._take_model_turn(lease, request)
 
     @asynccontextmanager
@@ -259,9 +278,10 @@ class AgentRuntime:
         run.consecutive_invalid_calls = 0
 
         ticket = await session.get_one(Ticket, run.ticket_id)
-        context = ToolContext(session=session, run=run, ticket=ticket, call_id=call.id)
+        rules = await load_rules(session)
+        context = ToolContext(session, run, ticket, call.id, rules)
         action = await tool.describe(context, arguments)
-        decision = evaluate(action, await load_rules(session))
+        decision = evaluate(action, rules)
         call.policy_outcome, call.policy_rule = decision.outcome.value, decision.rule
         record_event(
             session,
@@ -313,9 +333,13 @@ class AgentRuntime:
             # The savepoint undoes a half-finished tool while keeping the record of the call.
             async with session.begin_nested():
                 result = await tool.execute(context, arguments)
+            if result is None:
+                call.move_to(CallStatus.EXECUTING)
+                record_event(
+                    session, run, "tool.executing", call_id=str(call.id), tool=call.tool_name
+                )
+                return CallStatus.EXECUTING
             status = CallStatus.SUCCEEDED
-        except ToolFailedError as error:
-            status, result = CallStatus.FAILED, {"error": str(error)}
         except DBAPIError as error:
             if error.connection_invalidated:
                 raise
@@ -323,6 +347,47 @@ class AgentRuntime:
             status, result = CallStatus.FAILED, {"error": "The tool failed and changed nothing."}
         _finish_call(session, run, call, status, result)
         return status
+
+    async def _send_refund(self, lease: Lease, call_id: uuid.UUID, request: RefundRequest) -> bool:
+        """Carry out a refund that is already authorised and recorded.
+
+        Reached directly after ``_execute``, and again after a crash or an unclear answer.
+        Repeating it is safe because the idempotency key never changes.
+        """
+        receipt = None
+        try:
+            async with asyncio.timeout(self._settings.gateway_timeout_seconds):
+                receipt = await self._gateway.refund(request)
+        except RefundRejectedError as error:
+            logger.warning("refund.rejected", error=str(error))
+        except (GatewayUnavailableError, TimeoutError) as error:
+            logger.warning("refund.outcome_unknown", error=type(error).__name__)
+            async with self._locked(lease) as (session, run):
+                await self._retry_later(session, run, "refund_outcome_unknown")
+            return False
+
+        async with self._locked(lease) as (session, run):
+            call = await session.get_one(ToolCall, call_id)
+            result: JsonObject
+            if receipt is None:
+                await refunds.fail(session, call_id)
+                status, result = CallStatus.FAILED, {"error": "The payment provider refused."}
+            else:
+                result = await refunds.succeed(session, call_id, receipt.reference)
+                status = CallStatus.SUCCEEDED
+            run.retries = 0
+            _finish_call(session, run, call, status, result)
+            record_audit(
+                session,
+                run.org_id,
+                Actor.agent(run.id),
+                f"refund.{status.value}",
+                ("tool_call", call_id),
+                order_number=request.order_number,
+                amount_cents=request.amount_cents,
+                gateway_reference=receipt.reference if receipt else None,
+            )
+        return True
 
     async def _reject_invalid(
         self, session: AsyncSession, run: Run, call: ToolCall, problems: list[str]
@@ -388,7 +453,22 @@ class AgentRuntime:
                 ToolCall.run_id == run.id, ToolCall.status.in_(OPEN_CALL_STATUSES)
             )
         ):
-            _finish_call(session, run, call, CallStatus.SKIPPED, {"error": "The run has ended."})
+            if call.status is CallStatus.EXECUTING:
+                await refunds.abandon(session, call.id)
+                _finish_call(
+                    session, run, call, CallStatus.UNRESOLVED, {"error": "The outcome is unknown."}
+                )
+                record_audit(
+                    session,
+                    run.org_id,
+                    Actor.agent(run.id),
+                    "refund.unresolved",
+                    ("tool_call", call.id),
+                )
+            else:
+                _finish_call(
+                    session, run, call, CallStatus.SKIPPED, {"error": "The run has ended."}
+                )
         run.move_to(RunStatus.FAILED)
         run.finished_at = func.now()
         run.stop_reason = reason

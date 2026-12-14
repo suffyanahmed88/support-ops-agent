@@ -67,6 +67,13 @@ class ApprovalStatus(StrEnum):
     REJECTED = "rejected"
 
 
+class RefundStatus(StrEnum):
+    PENDING = "pending"
+    SUCCEEDED = "succeeded"
+    FAILED = "failed"
+    UNRESOLVED = "unresolved"
+
+
 class Organization(Base, CreatedAt):
     __tablename__ = "organizations"
 
@@ -126,6 +133,10 @@ class Order(Base, OrgScoped):
         UniqueConstraint("org_id", "number"),
         Index(None, "org_id", "customer_id", "placed_at"),
         CheckConstraint("total_cents >= 0", name="total_not_negative"),
+        # The last line of defence against refunding more than was paid.
+        CheckConstraint(
+            "refunded_cents >= 0 AND refunded_cents <= total_cents", name="refund_within_total"
+        ),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
@@ -134,6 +145,8 @@ class Order(Base, OrgScoped):
     description: Mapped[str] = mapped_column(String(500))
     status: Mapped[OrderStatus] = mapped_column(str_enum(OrderStatus, "status"))
     total_cents: Mapped[int] = mapped_column(BigInteger)
+    # Includes refunds whose outcome is still unknown.
+    refunded_cents: Mapped[int] = mapped_column(BigInteger, default=0, server_default="0")
     placed_at: Mapped[datetime]
 
 
@@ -391,3 +404,47 @@ class TicketReply(Base, OrgScoped, CreatedAt):
     # One reply per tool call, whatever happens to the code that writes it.
     tool_call_id: Mapped[uuid.UUID]
     body: Mapped[str] = mapped_column(Text)
+
+
+class Refund(Base, OrgScoped, CreatedAt):
+    """Our record of a refund, committed before the payment provider is called."""
+
+    __tablename__ = "refunds"
+    __table_args__ = (
+        ForeignKeyConstraint(["org_id", "order_id"], ["orders.org_id", "orders.id"]),
+        ForeignKeyConstraint(["org_id", "customer_id"], ["customers.org_id", "customers.id"]),
+        ForeignKeyConstraint(["org_id", "tool_call_id"], ["tool_calls.org_id", "tool_calls.id"]),
+        UniqueConstraint("tool_call_id"),
+        UniqueConstraint("idempotency_key"),
+        Index(None, "org_id", "customer_id", "created_at"),
+        CheckConstraint("amount_cents > 0", name="amount_positive"),
+        CheckConstraint(
+            "(status = 'succeeded') = (gateway_reference IS NOT NULL)",
+            name="reference_iff_succeeded",
+        ),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    order_id: Mapped[uuid.UUID]
+    customer_id: Mapped[uuid.UUID]
+    tool_call_id: Mapped[uuid.UUID]
+    idempotency_key: Mapped[str] = mapped_column(String(100))
+    amount_cents: Mapped[int] = mapped_column(BigInteger)
+    reason: Mapped[str] = mapped_column(String(500))
+    status: Mapped[RefundStatus] = mapped_column(
+        str_enum(RefundStatus, "status"), default=RefundStatus.PENDING
+    )
+    gateway_reference: Mapped[str | None] = mapped_column(String(100))
+    settled_at: Mapped[datetime | None]
+
+
+class SandboxRefund(Base, OrgScoped, CreatedAt):
+    """The sandbox payment provider's own ledger. Only ``payments.sandbox`` uses it."""
+
+    __tablename__ = "sandbox_refunds"
+
+    idempotency_key: Mapped[str] = mapped_column(String(100), primary_key=True)
+    order_number: Mapped[str] = mapped_column(String(40))
+    amount_cents: Mapped[int] = mapped_column(BigInteger)
+    currency: Mapped[str] = mapped_column(String(3))
+    reference: Mapped[str] = mapped_column(String(100))

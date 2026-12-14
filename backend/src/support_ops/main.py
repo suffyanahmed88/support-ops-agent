@@ -21,6 +21,8 @@ from support_ops.db.session import Database
 from support_ops.llm.base import ModelProvider
 from support_ops.llm.demo import demo_provider
 from support_ops.logging import configure_logging
+from support_ops.payments.gateway import PaymentGateway
+from support_ops.payments.sandbox import SandboxGateway
 from support_ops.rate_limit import RateLimiter
 
 
@@ -55,6 +57,12 @@ async def running_worker(worker: Worker, grace_seconds: float) -> AsyncIterator[
         await asyncio.gather(task, return_exceptions=True)
 
 
+def build_worker(
+    db: Database, settings: Settings, provider: ModelProvider, gateway: PaymentGateway
+) -> Worker:
+    return Worker(db, AgentRuntime(db, provider, gateway, default_tools(), settings), settings)
+
+
 def create_app(
     settings: Settings | None = None, *, provider: ModelProvider | None = None
 ) -> FastAPI:
@@ -78,7 +86,7 @@ def create_app(
             if not settings.embedded_worker:
                 yield
                 return
-            worker = Worker(db, AgentRuntime(db, model, default_tools(), settings), settings)
+            worker = build_worker(db, settings, model, SandboxGateway(db))
             async with running_worker(worker, settings.shutdown_grace_seconds):
                 yield
 
@@ -118,6 +126,6 @@ async def run_worker(settings: Settings) -> None:
         # signal.signal also works on Windows, where loop.add_signal_handler does not.
         signal.signal(signal_number, lambda *_: loop.call_soon_threadsafe(stopped.set))
     async with open_database(settings) as db:
-        runtime = AgentRuntime(db, demo_provider(), default_tools(), settings)
-        async with running_worker(Worker(db, runtime, settings), settings.shutdown_grace_seconds):
+        worker = build_worker(db, settings, demo_provider(), SandboxGateway(db))
+        async with running_worker(worker, settings.shutdown_grace_seconds):
             await stopped.wait()
