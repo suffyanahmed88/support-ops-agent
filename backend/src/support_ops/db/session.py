@@ -18,7 +18,15 @@ class UnsafeDatabaseRoleError(RuntimeError):
 
 
 class Database:
-    def __init__(self, url: str, *, pool_size: int = 5, max_overflow: int = 5) -> None:
+    def __init__(
+        self,
+        url: str,
+        *,
+        pool_size: int = 5,
+        max_overflow: int = 5,
+        statement_timeout_seconds: float = 10.0,
+    ) -> None:
+        timeout_ms = str(int(statement_timeout_seconds * 1000))
         self.engine = create_async_engine(
             url,
             pool_size=pool_size,
@@ -26,6 +34,14 @@ class Database:
             pool_pre_ping=True,
             # Statement parameters hold customer data, and database errors are logged.
             hide_parameters=True,
+            # Also bounds how long a statement waits for a lock. Transactions never span an
+            # external call, so one that sits idle is a bug and must not keep its locks.
+            connect_args={
+                "server_settings": {
+                    "statement_timeout": timeout_ms,
+                    "idle_in_transaction_session_timeout": timeout_ms,
+                }
+            },
         )
         self._sessions = async_sessionmaker(self.engine, expire_on_commit=False)
 

@@ -1,35 +1,70 @@
-"""Application factory."""
+"""Application factory and the worker process."""
 
+import asyncio
+import signal
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
-from support_ops.api import auth, health, policy, tickets
+from support_ops.agent.runtime import AgentRuntime
+from support_ops.agent.tools import default_tools
+from support_ops.agent.worker import Worker
+from support_ops.api import auth, health, policy, runs, tickets
 from support_ops.api.deps import AppState
 from support_ops.api.middleware import RequestContextMiddleware
 from support_ops.api.problems import install_error_handlers
 from support_ops.auth.tokens import TokenService
 from support_ops.config import Settings, get_settings
 from support_ops.db.session import Database
+from support_ops.llm.base import ModelProvider
+from support_ops.llm.demo import demo_provider
 from support_ops.logging import configure_logging
 from support_ops.rate_limit import RateLimiter
 
 
-def create_app(settings: Settings | None = None) -> FastAPI:
+@asynccontextmanager
+async def open_database(settings: Settings) -> AsyncIterator[Database]:
+    db = Database(
+        settings.database_url,
+        pool_size=settings.database_pool_size,
+        max_overflow=settings.database_max_overflow,
+        statement_timeout_seconds=settings.database_statement_timeout_seconds,
+    )
+    try:
+        await db.check_role()
+        yield db
+    finally:
+        await db.dispose()
+
+
+@asynccontextmanager
+async def running_worker(worker: Worker, grace_seconds: float) -> AsyncIterator[None]:
+    """Run a worker. On exit, let active runs reach a safe point, then cancel the rest.
+
+    A cancelled run keeps its lease and is recovered by another worker when that expires.
+    """
+    task = asyncio.create_task(worker.run())
+    try:
+        yield
+    finally:
+        worker.stop()
+        await asyncio.wait([task], timeout=grace_seconds)
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+
+
+def create_app(
+    settings: Settings | None = None, *, provider: ModelProvider | None = None
+) -> FastAPI:
     settings = settings or get_settings()
     configure_logging(settings.log_level)
+    model = provider or demo_provider()
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
-        db = Database(
-            settings.database_url,
-            pool_size=settings.database_pool_size,
-            max_overflow=settings.database_max_overflow,
-        )
-        try:
-            await db.check_role()
+        async with open_database(settings) as db:
             app.state.support_ops = AppState(
                 settings=settings,
                 db=db,
@@ -37,10 +72,15 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 login_by_address=RateLimiter(settings.login_attempts_per_address),
                 login_by_account=RateLimiter(settings.login_attempts_per_account),
                 ticket_intake=RateLimiter(settings.tickets_per_minute),
+                run_starts=RateLimiter(settings.runs_per_minute),
+                provider_name=model.name,
             )
-            yield
-        finally:
-            await db.dispose()
+            if not settings.embedded_worker:
+                yield
+                return
+            worker = Worker(db, AgentRuntime(db, model, default_tools(), settings), settings)
+            async with running_worker(worker, settings.shutdown_grace_seconds):
+                yield
 
     development = settings.environment == "development"
     app = FastAPI(
@@ -64,8 +104,20 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         security_headers=not development,
     )
     install_error_handlers(app)
-    app.include_router(health.router)
-    app.include_router(auth.router)
-    app.include_router(tickets.router)
-    app.include_router(policy.router)
+    for module in (health, auth, tickets, runs, policy):
+        app.include_router(module.router)
     return app
+
+
+async def run_worker(settings: Settings) -> None:
+    """The body of ``python -m support_ops worker``."""
+    configure_logging(settings.log_level)
+    stopped = asyncio.Event()
+    loop = asyncio.get_running_loop()
+    for signal_number in (signal.SIGINT, signal.SIGTERM):
+        # signal.signal also works on Windows, where loop.add_signal_handler does not.
+        signal.signal(signal_number, lambda *_: loop.call_soon_threadsafe(stopped.set))
+    async with open_database(settings) as db:
+        runtime = AgentRuntime(db, demo_provider(), default_tools(), settings)
+        async with running_worker(Worker(db, runtime, settings), settings.shutdown_grace_seconds):
+            await stopped.wait()

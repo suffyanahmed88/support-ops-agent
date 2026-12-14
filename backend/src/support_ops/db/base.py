@@ -24,8 +24,7 @@ class Base(DeclarativeBase):
     )
     type_annotation_map = {  # noqa: RUF012 (SQLAlchemy reads this class attribute)
         datetime: DateTime(timezone=True),
-        dict[str, Any]: JSONB,
-        JsonObject: JSONB,
+        JsonObject: JSONB(none_as_null=True),
     }
 
 

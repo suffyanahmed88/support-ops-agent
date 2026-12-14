@@ -28,6 +28,8 @@ class AppState:
     login_by_address: RateLimiter
     login_by_account: RateLimiter
     ticket_intake: RateLimiter
+    run_starts: RateLimiter
+    provider_name: str
 
 
 def get_state(connection: HTTPConnection) -> AppState:

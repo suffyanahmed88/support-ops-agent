@@ -25,6 +25,7 @@ from support_ops.db.session import Database
 from support_ops.main import create_app
 
 from .factories import Tenant, create_tenant
+from .harness import Harness
 
 BACKEND_DIR = Path(__file__).resolve().parent.parent
 
@@ -98,6 +99,7 @@ def settings() -> Settings:
         database_url=APP_URL,
         secret_key=SecretStr("test-secret-" + "x" * 32),
         tickets_per_minute=10,
+        retry_base_seconds=0,
         cors_origins=["https://console.example"],
         embedded_worker=False,
     )
@@ -125,3 +127,8 @@ async def acme(db: Database, settings: Settings) -> Tenant:
 @pytest.fixture
 async def globex(db: Database, settings: Settings) -> Tenant:
     return await create_tenant(db, settings, "globex")
+
+
+@pytest.fixture
+def harness(db: Database, acme: Tenant, settings: Settings) -> Harness:
+    return Harness(db, acme, settings)

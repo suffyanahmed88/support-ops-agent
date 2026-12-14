@@ -13,7 +13,7 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 DEVELOPMENT_SECRET = "development-only-secret-do-not-deploy"  # noqa: S105
 MIN_SECRET_LENGTH = 32
 
-# Time a worker needs, on top of one external call, to commit before its lease ends.
+# Time left, after the slowest external call, to commit before the lease ends.
 LEASE_MARGIN_SECONDS = 10.0
 
 
@@ -25,6 +25,7 @@ class Settings(BaseSettings):
     database_url: str
     database_pool_size: int = Field(default=5, ge=1, le=50)
     database_max_overflow: int = Field(default=5, ge=0, le=50)
+    database_statement_timeout_seconds: float = Field(default=10.0, gt=0)
 
     # Browser origins allowed to call the API, for example ["https://support.example.com"].
     cors_origins: list[str] = []
@@ -35,6 +36,7 @@ class Settings(BaseSettings):
     login_attempts_per_address: int = Field(default=30, ge=1)
     login_attempts_per_account: int = Field(default=5, ge=1)
     tickets_per_minute: int = Field(default=60, ge=1)
+    runs_per_minute: int = Field(default=30, ge=1)
 
     # Agent runtime
     embedded_worker: bool = True
@@ -45,11 +47,16 @@ class Settings(BaseSettings):
     run_max_steps: int = Field(default=12, ge=1)
     run_max_tokens: int = Field(default=40_000, ge=1)
     max_output_tokens: int = Field(default=2_000, ge=1)
+    max_calls_per_step: int = Field(default=5, ge=1)
+    # Characters, because the runtime has no tokenizer for an arbitrary provider.
+    max_tool_result_chars: int = Field(default=4_000, ge=500)
+    max_context_chars: int = Field(default=48_000, ge=4_000)
     max_consecutive_invalid_calls: int = Field(default=3, ge=1)
     model_timeout_seconds: float = Field(default=45.0, gt=0)
-    tool_timeout_seconds: float = Field(default=10.0, gt=0)
+    gateway_timeout_seconds: float = Field(default=10.0, gt=0)
     max_retries: int = Field(default=4, ge=0)
     retry_base_seconds: float = Field(default=2.0, ge=0)
+    shutdown_grace_seconds: float = Field(default=20.0, ge=0)
 
     # Event stream
     stream_auth_timeout_seconds: float = Field(default=5.0, gt=0)
@@ -71,11 +78,11 @@ class Settings(BaseSettings):
     def _lease_outlives_external_calls(self) -> Self:
         # Leases are renewed whenever the worker commits, not by a heartbeat, so a
         # lease has to be longer than the slowest call made between two commits.
-        longest_call = max(self.model_timeout_seconds, self.tool_timeout_seconds)
+        longest_call = max(self.model_timeout_seconds, self.gateway_timeout_seconds)
         if self.lease_seconds < longest_call + LEASE_MARGIN_SECONDS:
             raise ValueError(
                 f"lease_seconds must be at least {LEASE_MARGIN_SECONDS:g}s longer than the model "
-                "and tool timeouts"
+                "and gateway timeouts"
             )
         return self
 
