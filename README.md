@@ -5,10 +5,12 @@ tools and proposes actions such as replying, refunding or escalating. A policy w
 decides what may run on its own. Anything riskier pauses the run until a person approves, edits or
 rejects it, and then the run continues.
 
-The backend exists and is tested. By default a deterministic scripted provider plays the part of the
-model, so the demo and the tests need no API key. Adapters for Anthropic and OpenAI-compatible APIs
-are included, but they have only been run against a local fake server, never against a live API.
-Payments go to a sandbox that moves no money.
+![An approver reviews a refund that the policy held](docs/images/approval.png)
+
+By default a deterministic scripted provider plays the part of the model, so the demo and the tests
+need no API key. Adapters for Anthropic and OpenAI-compatible APIs are included, but they have only
+been run against a local fake server, never against a live API. Payments go to a sandbox that moves
+no money.
 
 ## What it does today
 
@@ -22,6 +24,9 @@ Payments go to a sandbox that moves no money.
   again, and every action is checked again at the moment it runs.
 - **Refunds without double payment.** An intent record and a fixed idempotency key, tested by killing
   a real process around the payment.
+- **Operator dashboard** in Next.js: the ticket queue, runs that update live and recover from a lost
+  connection, an approval inbox, and the audit history. Every step shows which provider and model
+  made it and what it cost.
 - **Organisation isolation** with PostgreSQL row-level security on every table.
 - **Append-only audit log**, and live run events over a WebSocket with replay from a cursor.
 
@@ -30,7 +35,7 @@ what is and is not guaranteed. The main decisions are in [docs/adr](docs/adr).
 
 ## Run it
 
-You need Docker and [uv](https://docs.astral.sh/uv/). From the repository root:
+You need Docker, [uv](https://docs.astral.sh/uv/) and Node.js 22 or newer. From the repository root:
 
 ```bash
 docker compose up -d --wait            # PostgreSQL on 127.0.0.1:55433
@@ -42,14 +47,28 @@ uv run python -m support_ops seed      # fictional demo data
 uv run python -m support_ops api       # http://127.0.0.1:8100, interactive docs at /docs
 ```
 
-In a second terminal, also in `backend/`:
+In a second terminal, in `web/`:
+
+```bash
+cp .env.example .env
+npm ci
+npm run dev                            # http://127.0.0.1:8101
+```
+
+Sign in as `agent@lantern.example` to start the agent on a ticket, and as `approver@lantern.example`
+to decide. `viewer`, `approver2` and `admin` exist too. The password of all demo accounts is
+`demo-password`.
+
+| A run, live | The inbox on a phone |
+|---|---|
+| ![A run with its steps and events](docs/images/run.png) | ![The approval inbox on a narrow screen](docs/images/approvals-phone.png) |
+
+The same works without the dashboard. This plays all four demo tickets through the API, from
+`backend/`:
 
 ```bash
 uv run python scripts/walkthrough.py
 ```
-
-It logs in as two operators, starts the agent on four demo tickets and prints the events as they
-arrive:
 
 | Ticket | What happens |
 |---|---|
@@ -88,6 +107,20 @@ uv run pytest
 The tests use a separate database, `supportops_test`, which they drop and recreate. CI runs the same
 steps and also rolls all migrations back and forward.
 
+In `web/`:
+
+```bash
+npm run lint && npm run typecheck && npm test
+npm run build
+npx playwright install chromium
+npm run test:e2e
+```
+
+The browser tests start the API and the dashboard themselves, so stop your own first. They use the
+database `supportops_e2e`, which is dropped and recreated as well. They cover sign-in, a live run
+with a dropped connection, two people deciding at once, hostile ticket text, keyboard use, small
+screens and automated accessibility checks. They do not run in CI yet.
+
 ## Evaluate it
 
 With PostgreSQL running, in `backend/`:
@@ -122,8 +155,14 @@ scores here.
   recording how they turned out.
 - A run waiting for approval waits indefinitely. Approvals do not expire, and runs cannot be
   cancelled.
+- An approver can change the arguments of an action through the API, but not in the dashboard yet.
+- The lists in the dashboard do not update by themselves. Only the page of a run is live.
+- The dashboard was tested in Chromium only, and not with a screen reader.
 - There is no user management, no password reset and no second factor.
-- Rate limits are per process, and behind a reverse proxy the client address is the proxy's.
+- Rate limits are per process. Everybody who signs in through the dashboard counts as one address,
+  unless it runs behind a proxy and is told to pass the client address on
+  (`SUPPORTOPS_TRUST_FORWARDED_FOR`), and the API trusts the dashboard's address
+  (`FORWARDED_ALLOW_IPS`, see Uvicorn).
 - Every organisation uses one currency, and amounts are formatted with two decimals in the demo.
 - If a database constraint fails unexpectedly, the logged error can include the offending row.
 - Nothing has been load tested.
@@ -132,7 +171,7 @@ scores here.
 
 Not built yet:
 
-- Operator dashboard in Next.js
+- Browser tests in CI
 - Container images for the application, metrics and tracing, and an operations runbook
 - Sending replies by email, resolving uncertain refunds, expiring approvals and cancelling runs
 

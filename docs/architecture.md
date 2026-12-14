@@ -1,6 +1,6 @@
 # Architecture
 
-This describes what exists today: the backend. The dashboard is on the
+This describes what exists today: the backend and the operator dashboard. What is missing is on the
 [roadmap](../README.md#roadmap).
 
 ## The idea
@@ -13,7 +13,8 @@ somewhere else.
 
 ```mermaid
 flowchart LR
-    operator[Operator client]
+    operator[Browser]
+    web[Dashboard server<br/>Next.js]
 
     subgraph process[API process]
         api[FastAPI<br/>REST and WebSocket]
@@ -28,8 +29,9 @@ flowchart LR
     model[Model provider<br/>scripted, Anthropic or<br/>OpenAI-compatible]
     gateway[Payment gateway<br/>sandbox for now]
 
-    operator -->|HTTPS, access token| api
-    operator <-->|events with a cursor| api
+    operator -->|session cookie| web
+    web -->|access token| api
+    operator <-->|events of one run,<br/>short-lived token| api
     api --> db
     runtime --> tools
     runtime --> policy
@@ -134,6 +136,7 @@ Money is stored as integers in minor units. Timestamps are `timestamptz`.
 | Ticket text | Nothing | It is data for the model, quoted as JSON |
 | Model output | Nothing | It can only propose calls to registered tools |
 | Access token | Identity | The role and the login session are read from the database on each request |
+| Text shown in the dashboard | Nothing | It is shown as plain text, never as markup or links |
 | Approver's edit | Choosing arguments | Skipping the schema or the policy |
 | Policy articles | Informing the model | Authorising anything |
 
@@ -161,6 +164,39 @@ who can run arbitrary SQL as the application role, because that role can set the
 
 **Audit log.** The application role may only insert and read, and a trigger rejects updates and
 deletes. A database superuser can still change the table.
+
+## The dashboard
+
+The browser talks to the Next.js server, and that server talks to the API with the operator's access
+token. The dashboard holds no rules of its own. It hides buttons that would be refused, but the API
+checks the organisation, the role and the policy on every request.
+
+**Session.** The access token is in a cookie that scripts cannot read: `HttpOnly`, `Secure`,
+`SameSite=Lax` and bound to the host by its `__Host-` prefix. Only `npm run dev` leaves out `Secure`
+and the prefix. The server renews it while a page is in
+view, until the login session ends. With the page closed or hidden, it expires after 15 minutes at
+the latest. Signing out ends the session in the database, so copies of the cookie stop working too.
+
+**Requests from other sites.** Changes are Next.js server actions, which refuse a request whose
+`Origin` is not the dashboard's host. The route that issues stream tokens checks the same. The cookie
+is not sent with a POST from another site in the first place.
+
+**Live events.** The browser opens the WebSocket on the API directly. It cannot read the access
+token, so it asks the dashboard for a token that opens the stream of one run and has to be used
+within 30 seconds. The token travels in the first message, not in the URL. The API accepts the
+handshake only from the origins in `SUPPORTOPS_CORS_ORIGINS`. After any interruption the client
+reconnects, waiting longer each time, with the number of the last event it handled. The stream ends
+when the access token that it was derived from would expire, and then the client asks for a new one.
+
+**Untrusted text.** React escapes everything, a lint rule forbids raw HTML, and addresses are not
+turned into links. Characters that would mislead a reader, such as direction overrides, zero-width
+characters and invisible tag letters, are shown as their codes. The content security policy allows
+only scripts with the nonce of the request.
+
+**Approvals.** The page shows the stored arguments in full and, next to them, what the database says
+about the customer and the order. Proposed arguments never change after they were stored. If somebody
+else decided first, the API answers with a conflict and the page says who it was and what they
+decided.
 
 ## Models
 
@@ -252,6 +288,11 @@ time, so the start of the conversation stays unchanged between most turns.
   lease are refused at start-up.
 - **Rate limits are in memory**, per process. They slow down guessing and runaway clients, but
   several API processes allow a multiple of the rate.
+- **The dashboard server sits between the browser and the API.** That is one more process and one
+  more hop. In return no script ever holds a token that can do anything but read one run.
+- **A page refreshes when an event arrives**, instead of rebuilding its state from events in the
+  browser. The server stays the only place that knows what a run looks like, at the cost of a few
+  more requests while a run is active.
 - **Every request reads the login session.** That costs a query, and in return logging out,
   deactivating a user or changing a role works at once. Access tokens last 15 minutes and can be
   renewed until the session ends, 12 hours after the login.
