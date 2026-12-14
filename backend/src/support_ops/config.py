@@ -1,0 +1,76 @@
+"""Application settings, read from the environment.
+
+The environment defaults to ``production`` so that a deployment which forgets to
+configure anything fails at start-up instead of running with development secrets.
+"""
+
+from functools import lru_cache
+from typing import Literal, Self
+
+from pydantic import Field, SecretStr, model_validator
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+DEVELOPMENT_SECRET = "development-only-secret-do-not-deploy"  # noqa: S105
+MIN_SECRET_LENGTH = 32
+
+# Time a worker needs, on top of one external call, to commit before its lease ends.
+LEASE_MARGIN_SECONDS = 10.0
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(env_prefix="SUPPORTOPS_", env_file=".env", extra="ignore")
+
+    environment: Literal["development", "test", "staging", "production"] = "production"
+    log_level: Literal["DEBUG", "INFO", "WARNING", "ERROR"] = "INFO"
+    database_url: str
+
+    secret_key: SecretStr = SecretStr(DEVELOPMENT_SECRET)
+    access_token_minutes: int = Field(default=15, ge=1, le=60)
+
+    # Agent runtime
+    embedded_worker: bool = True
+    worker_concurrency: int = Field(default=2, ge=1, le=32)
+    worker_poll_seconds: float = Field(default=2.0, gt=0)
+    lease_seconds: float = Field(default=60.0, gt=0)
+    max_recoveries: int = Field(default=3, ge=1)
+    run_max_steps: int = Field(default=12, ge=1)
+    run_max_tokens: int = Field(default=40_000, ge=1)
+    max_output_tokens: int = Field(default=2_000, ge=1)
+    max_consecutive_invalid_calls: int = Field(default=3, ge=1)
+    model_timeout_seconds: float = Field(default=45.0, gt=0)
+    tool_timeout_seconds: float = Field(default=10.0, gt=0)
+    max_retries: int = Field(default=4, ge=0)
+    retry_base_seconds: float = Field(default=2.0, ge=0)
+
+    # Event stream
+    stream_auth_timeout_seconds: float = Field(default=5.0, gt=0)
+    stream_poll_seconds: float = Field(default=5.0, gt=0)
+
+    @model_validator(mode="after")
+    def _require_real_secret(self) -> Self:
+        if self.environment == "development":
+            return self
+        secret = self.secret_key.get_secret_value()
+        if secret == DEVELOPMENT_SECRET or len(secret) < MIN_SECRET_LENGTH:
+            raise ValueError(
+                f"SUPPORTOPS_SECRET_KEY must be set to a private value of at least "
+                f"{MIN_SECRET_LENGTH} characters when the environment is {self.environment!r}"
+            )
+        return self
+
+    @model_validator(mode="after")
+    def _lease_outlives_external_calls(self) -> Self:
+        # Leases are renewed whenever the worker commits, not by a heartbeat, so a
+        # lease has to be longer than the slowest call made between two commits.
+        longest_call = max(self.model_timeout_seconds, self.tool_timeout_seconds)
+        if self.lease_seconds < longest_call + LEASE_MARGIN_SECONDS:
+            raise ValueError(
+                f"lease_seconds must be at least {LEASE_MARGIN_SECONDS:g}s longer than the model "
+                "and tool timeouts"
+            )
+        return self
+
+
+@lru_cache
+def get_settings() -> Settings:
+    return Settings()
