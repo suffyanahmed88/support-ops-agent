@@ -1,10 +1,12 @@
 import re
+from decimal import Decimal
 from pathlib import Path
 
 import pytest
 from pydantic import ValidationError
 
 from support_ops.config import DEVELOPMENT_SECRET, Settings
+from support_ops.llm.pricing import Price
 
 DATABASE_URL = "postgresql+asyncpg://app@localhost/unused"
 
@@ -50,3 +52,13 @@ def test_the_example_file_lists_every_setting() -> None:
 
     expected = {name.upper() for name in Settings.model_fields} | {"MIGRATION_DATABASE_URL"}
     assert documented == expected
+
+
+def test_a_model_price_is_read_from_one_variable(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("SUPPORTOPS_MODEL_PRICE", '{"input":"1.25","output":"5"}')
+    settings = make(environment="development")
+    assert settings.model_price == Price(input=Decimal("1.25"), output=Decimal(5))
+
+    monkeypatch.setenv("SUPPORTOPS_MODEL_PRICE", '{"input":"-1","output":"5"}')
+    with pytest.raises(ValidationError, match="model_price"):
+        make(environment="development")

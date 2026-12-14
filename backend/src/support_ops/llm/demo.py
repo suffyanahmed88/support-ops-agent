@@ -1,4 +1,4 @@
-"""Scripts for the local demo. They stand in for a model until real providers exist.
+"""Scripts for the local demo, where they stand in for a model.
 
 The triggers match the tickets created by ``support_ops.seed``.
 """

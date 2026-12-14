@@ -19,7 +19,7 @@ from support_ops.auth.tokens import TokenService
 from support_ops.config import Settings, get_settings
 from support_ops.db.session import Database
 from support_ops.llm.base import ModelProvider
-from support_ops.llm.demo import demo_provider
+from support_ops.llm.factory import build_provider, provider_name
 from support_ops.logging import configure_logging
 from support_ops.payments.gateway import PaymentGateway
 from support_ops.payments.sandbox import SandboxGateway
@@ -58,6 +58,15 @@ async def running_worker(worker: Worker, grace_seconds: float) -> AsyncIterator[
         await asyncio.gather(task, return_exceptions=True)
 
 
+@asynccontextmanager
+async def open_provider(settings: Settings) -> AsyncIterator[ModelProvider]:
+    provider = build_provider(settings)
+    try:
+        yield provider
+    finally:
+        await provider.close()
+
+
 def build_worker(
     db: Database, settings: Settings, provider: ModelProvider, gateway: PaymentGateway
 ) -> Worker:
@@ -65,11 +74,10 @@ def build_worker(
 
 
 def create_app(
-    settings: Settings | None = None, *, provider: ModelProvider | None = None
+    settings: Settings | None = None,
 ) -> FastAPI:
     settings = settings or get_settings()
     configure_logging(settings.log_level)
-    model = provider or demo_provider()
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
@@ -83,7 +91,7 @@ def create_app(
                 login_by_account=RateLimiter(settings.login_attempts_per_account),
                 ticket_intake=RateLimiter(settings.tickets_per_minute),
                 run_starts=RateLimiter(settings.runs_per_minute),
-                provider_name=model.name,
+                provider_name=provider_name(settings),
                 tools=default_tools(),
                 notifier=notifier,
                 streams=asyncio.Semaphore(settings.max_streams),
@@ -91,10 +99,11 @@ def create_app(
             if not settings.embedded_worker:
                 yield
                 return
-            worker = build_worker(db, settings, model, SandboxGateway(db))
-            notifier.on_queued(worker.wake)
-            async with running_worker(worker, settings.shutdown_grace_seconds):
-                yield
+            async with open_provider(settings) as provider:
+                worker = build_worker(db, settings, provider, SandboxGateway(db))
+                notifier.on_queued(worker.wake)
+                async with running_worker(worker, settings.shutdown_grace_seconds):
+                    yield
 
     development = settings.environment == "development"
     app = FastAPI(
@@ -132,8 +141,12 @@ async def run_worker(settings: Settings) -> None:
         # signal.signal also works on Windows, where loop.add_signal_handler does not.
         signal.signal(signal_number, lambda *_: loop.call_soon_threadsafe(stopped.set))
     notifier = Notifier(settings.database_url)
-    async with open_database(settings) as db, notifier.listening():
-        worker = build_worker(db, settings, demo_provider(), SandboxGateway(db))
+    async with (
+        open_provider(settings) as provider,
+        open_database(settings) as db,
+        notifier.listening(),
+    ):
+        worker = build_worker(db, settings, provider, SandboxGateway(db))
         notifier.on_queued(worker.wake)
         async with running_worker(worker, settings.shutdown_grace_seconds):
             await stopped.wait()

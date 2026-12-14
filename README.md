@@ -5,9 +5,10 @@ tools and proposes actions such as replying, refunding or escalating. A policy w
 decides what may run on its own. Anything riskier pauses the run until a person approves, edits or
 rejects it, and then the run continues.
 
-The backend exists and is tested. It does not call a real language model yet: a deterministic
-scripted provider plays that part, so the demo and the tests need no API key. Payments go to a
-sandbox that moves no money.
+The backend exists and is tested. By default a deterministic scripted provider plays the part of the
+model, so the demo and the tests need no API key. Adapters for Anthropic and OpenAI-compatible APIs
+are included, but they have only been run against a local fake server, never against a live API.
+Payments go to a sandbox that moves no money.
 
 ## What it does today
 
@@ -15,6 +16,8 @@ sandbox that moves no money.
   retries and recovery from invalid tool calls. A run continues after its worker is killed.
 - **Policy outside the model.** Allow, needs approval, or deny, based on facts from the database.
   Ticket text is untrusted, and the tests assume the model obeys an injected instruction.
+- **Two model adapters** behind one interface, with typed errors, strict validation of answers, and
+  tokens and estimated cost recorded for every turn.
 - **Approvals.** The first decision wins when two approvers act at once. Edited arguments are checked
   again, and every action is checked again at the moment it runs.
 - **Refunds without double payment.** An intent record and a fixed idempotency key, tested by killing
@@ -57,6 +60,20 @@ arrive:
 
 To start over, run `docker compose down -v` and repeat the steps from `docker compose up`.
 
+### Use a real model
+
+Set these in `backend/.env` and restart the API. The policy, limits and approvals stay the same.
+
+```bash
+SUPPORTOPS_MODEL_PROVIDER=anthropic
+SUPPORTOPS_ANTHROPIC_API_KEY=...
+```
+
+This uses `claude-opus-5-5` unless `SUPPORTOPS_MODEL_NAME` says otherwise. For OpenAI, or a server
+with the same Chat Completions API, use `openai_compatible` with `SUPPORTOPS_MODEL_NAME`,
+`SUPPORTOPS_OPENAI_API_KEY` and, if needed, `SUPPORTOPS_OPENAI_BASE_URL`. Ticket texts, customer names
+and order data are then sent to that provider.
+
 ## Check it
 
 With PostgreSQL running, in `backend/`:
@@ -73,7 +90,10 @@ steps and also rolls all migrations back and forward.
 
 ## Known limitations
 
-- The scripted provider is not a model. How well a real one handles tickets is untested.
+- The model adapters have not been run against the live APIs, and how well a real model handles
+  tickets is untested. The default limits for tokens and time are guesses until then.
+- The OpenAI-compatible adapter sends `max_completion_tokens`. Older servers may only know
+  `max_tokens`.
 - Replies are recorded on the ticket but not sent to the customer.
 - Refunds with an unknown outcome are flagged and stay reserved, but there is no endpoint for
   recording how they turned out.
@@ -89,7 +109,7 @@ steps and also rolls all migrations back and forward.
 
 Not built yet:
 
-- Real LLM providers behind the existing interface, and an evaluation suite for them
+- An evaluation suite
 - Operator dashboard in Next.js
 - Container images for the application, metrics and tracing, and an operations runbook
 - Sending replies by email, resolving uncertain refunds, expiring approvals and cancelling runs

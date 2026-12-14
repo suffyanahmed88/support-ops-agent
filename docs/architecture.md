@@ -1,6 +1,6 @@
 # Architecture
 
-This describes what exists today: the backend. The dashboard and real model providers are on the
+This describes what exists today: the backend. The dashboard is on the
 [roadmap](../README.md#roadmap).
 
 ## The idea
@@ -25,7 +25,7 @@ flowchart LR
     end
 
     db[(PostgreSQL<br/>state, queue, events, audit)]
-    model[Model provider<br/>scripted for now]
+    model[Model provider<br/>scripted, Anthropic or<br/>OpenAI-compatible]
     gateway[Payment gateway<br/>sandbox for now]
 
     operator -->|HTTPS, access token| api
@@ -50,6 +50,7 @@ The worker runs inside the API process by default. With `SUPPORTOPS_EMBEDDED_WOR
 | `agent/worker.py` | Claiming runs and limiting how many are active |
 | `agent/tools.py` | Tool schemas, handlers, and the facts each action gives to the policy |
 | `agent/conversation.py` | Rebuilding a bounded prompt from stored state |
+| `llm/` | The model contract, one adapter per API, and prices |
 | `policy/engine.py` | Allow, needs approval, or deny: a pure function |
 | `services/refunds.py`, `payments/` | The one external side effect |
 | `db/session.py` | The only way to get a database session, always bound to one organisation |
@@ -159,6 +160,26 @@ who can run arbitrary SQL as the application role, because that role can set the
 **Audit log.** The application role may only insert and read, and a trigger rejects updates and
 deletes. A database superuser can still change the table.
 
+## Models
+
+The runtime knows one small interface, `llm/base.py`: a request goes in, and a turn or a typed error
+comes out. The scripted provider is the default. The Anthropic and OpenAI-compatible adapters use the
+official SDKs, and `SUPPORTOPS_MODEL_PROVIDER` selects one. Only the process that runs the worker
+needs the key.
+
+| What the provider does | What happens |
+|---|---|
+| Rate limit, outage, timeout, no connection | The run is requeued and tried again later |
+| An answer without the documented shape or without token usage | Retried in the same way, then `model_response_invalid` |
+| Unknown tool, or invalid arguments | The call is refused and the model is told why. Three in a row end the run |
+| Refusal or content filter | The run fails with `model_refused`, and a person gets the ticket |
+| Output cut off | The run fails. Nothing from that turn is carried out |
+| Bad key, no access, no credit | The run fails with `model_access_denied` |
+| Any other rejected request | The run fails with `model_rejected_request` |
+
+Provider error texts are not logged, because they can quote the request.
+[ADR 3](adr/0003-model-providers.md) explains the choices.
+
 ## What is guaranteed about side effects
 
 | Effect | Guarantee | Why |
@@ -189,13 +210,14 @@ Everything that can grow has a bound. Each setting is an environment variable wi
 | Limit | Default | When it is reached |
 |---|---|---|
 | Steps per run (`RUN_MAX_STEPS`) | 12 | The run fails |
-| Tokens per run (`RUN_MAX_TOKENS`) | 40,000 | The run fails, and the last response is not acted on |
-| Output tokens per turn (`MAX_OUTPUT_TOKENS`) | 2,000, or what is left of the budget | The run fails |
+| Tokens per run (`RUN_MAX_TOKENS`) | 100,000 | The run fails, and the last response is not acted on |
+| Output tokens per turn (`MAX_OUTPUT_TOKENS`) | 4,000 including thinking, or what is left of the budget | The run fails |
+| One model call (`MODEL_TIMEOUT_SECONDS`) | 90 s | The call is cancelled and retried |
 | Tool calls per turn (`MAX_CALLS_PER_STEP`) | 5 | Extra calls are refused |
 | Invalid calls in a row | 3 | The run fails |
 | Characters of one tool result in the prompt | 4,000 | The rest is cut |
 | Characters of conversation | 48,000 | Results of the oldest steps are left out |
-| Retries of a provider failure | 4, from 2 s, doubling, with jitter | The run fails |
+| Retries of a provider failure | 4, from 2 s, doubling, with jitter; longer if the provider asks, up to 15 min | The run fails |
 | Recoveries after a crash | 3 | The run fails |
 | Active runs per worker process | 2 | Runs wait in the queue |
 | Database connections per process | 5, up to 10 at peak, plus 1 listener | Requests wait |
@@ -207,12 +229,16 @@ Everything that can grow has a bound. Each setting is an environment variable wi
 | Login attempts per minute | 5 per account and address, 30 per address | 429 |
 | Tickets and runs started per minute | 60 and 30 per organisation | 429 |
 
-A single response can overshoot the token budget, because usage is only known afterwards.
+A single response can overshoot the token budget, because usage is only known afterwards. A turn is
+not started when the budget left is smaller than the previous prompt. Cached tokens count in full.
 
-**Token use.** Input and output tokens are recorded per step and per run. The system prompt and tool
-definitions are identical for every request and come first, so a provider can cache them. Old results
-are removed in blocks of four steps, not one at a time, so the start of the conversation stays
-unchanged between most turns.
+**Cost.** Tokens, cached tokens and an estimated cost are recorded per step, and the totals per run.
+The cost comes from a price list, so it is not the invoice. If a price is unknown the cost is null,
+never zero. A call that times out may still be billed, and is not counted.
+
+**Prompt caching.** The system prompt and tool definitions are identical for every request and come
+first, so a provider can cache them. Old results are removed in blocks of four steps, not one at a
+time, so the start of the conversation stays unchanged between most turns.
 
 ## Trade-offs
 
@@ -220,7 +246,7 @@ unchanged between most turns.
   one transaction around state, events and audit, at the cost of throughput. See
   [ADR 1](adr/0001-postgres-backed-runtime.md).
 - **Leases are renewed on commit**, not by a heartbeat. That is simple, but a crashed run waits up
-  to 60 seconds before another worker picks it up. Settings that would let a model call outlive its
+  to 120 seconds before another worker picks it up. Settings that would let a model call outlive its
   lease are refused at start-up.
 - **Rate limits are in memory**, per process. They slow down guessing and runaway clients, but
   several API processes allow a multiple of the rate.

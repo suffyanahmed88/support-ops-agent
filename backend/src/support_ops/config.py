@@ -10,6 +10,8 @@ from typing import Literal, Self
 from pydantic import Field, SecretStr, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+from support_ops.llm.pricing import Price
+
 DEVELOPMENT_SECRET = "development-only-secret-do-not-deploy"  # noqa: S105
 MIN_SECRET_LENGTH = 32
 
@@ -38,21 +40,34 @@ class Settings(BaseSettings):
     tickets_per_minute: int = Field(default=60, ge=1)
     runs_per_minute: int = Field(default=30, ge=1)
 
+    # Model. The scripted provider needs no key and calls nothing.
+    model_provider: Literal["scripted", "anthropic", "openai_compatible"] = "scripted"
+    model_name: str | None = Field(default=None, max_length=100)
+    # Anthropic only: how much the model thinks before it answers.
+    model_effort: Literal["low", "medium", "high", "xhigh", "max"] = "medium"
+    # Replaces the built-in price. Without either, costs are recorded as unknown.
+    model_price: Price | None = None
+    anthropic_api_key: SecretStr | None = None
+    anthropic_base_url: str = "https://api.anthropic.com"
+    openai_api_key: SecretStr | None = None
+    openai_base_url: str = "https://api.openai.com/v1"
+
     # Agent runtime
     embedded_worker: bool = True
     worker_concurrency: int = Field(default=2, ge=1, le=32)
     worker_poll_seconds: float = Field(default=2.0, gt=0)
-    lease_seconds: float = Field(default=60.0, gt=0)
+    lease_seconds: float = Field(default=120.0, gt=0)
     max_recoveries: int = Field(default=3, ge=1)
     run_max_steps: int = Field(default=12, ge=1)
-    run_max_tokens: int = Field(default=40_000, ge=1)
-    max_output_tokens: int = Field(default=2_000, ge=1)
+    run_max_tokens: int = Field(default=100_000, ge=1)
+    # Includes what a reasoning model thinks before it answers.
+    max_output_tokens: int = Field(default=4_000, ge=1)
     max_calls_per_step: int = Field(default=5, ge=1)
     # Characters, because the runtime has no tokenizer for an arbitrary provider.
     max_tool_result_chars: int = Field(default=4_000, ge=500)
     max_context_chars: int = Field(default=48_000, ge=4_000)
     max_consecutive_invalid_calls: int = Field(default=3, ge=1)
-    model_timeout_seconds: float = Field(default=45.0, gt=0)
+    model_timeout_seconds: float = Field(default=90.0, gt=0)
     gateway_timeout_seconds: float = Field(default=10.0, gt=0)
     max_retries: int = Field(default=4, ge=0)
     retry_base_seconds: float = Field(default=2.0, ge=0)
