@@ -133,7 +133,7 @@ Money is stored as integers in minor units. Timestamps are `timestamptz`.
 |---|---|---|
 | Ticket text | Nothing | It is data for the model, quoted as JSON |
 | Model output | Nothing | It can only propose calls to registered tools |
-| Access token | Identity | The role is read from the database on each request |
+| Access token | Identity | The role and the login session are read from the database on each request |
 | Approver's edit | Choosing arguments | Skipping the schema or the policy |
 | Policy articles | Informing the model | Authorising anything |
 
@@ -252,8 +252,9 @@ time, so the start of the conversation stays unchanged between most turns.
   lease are refused at start-up.
 - **Rate limits are in memory**, per process. They slow down guessing and runaway clients, but
   several API processes allow a multiple of the rate.
-- **Access tokens cannot be renewed.** They last 15 minutes and there are no refresh tokens yet.
-  Deactivating a user works immediately because every request reads the user.
+- **Every request reads the login session.** That costs a query, and in return logging out,
+  deactivating a user or changing a role works at once. Access tokens last 15 minutes and can be
+  renewed until the session ends, 12 hours after the login.
 
 ## Schema changes
 

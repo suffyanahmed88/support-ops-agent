@@ -9,21 +9,22 @@ from contextlib import asynccontextmanager
 from dataclasses import replace
 from typing import Any, cast
 
+import httpx
 import pytest
 import uvicorn
 from fastapi import FastAPI, WebSocket
-from sqlalchemy import update
+from sqlalchemy import Update, func, update
 from websockets.asyncio.client import ClientConnection, connect
-from websockets.exceptions import ConnectionClosed
+from websockets.exceptions import ConnectionClosed, InvalidStatus
+from websockets.typing import Origin
 
 from support_ops.api.deps import AppState
 from support_ops.api.stream import Close, _send_events
-from support_ops.auth.tokens import TokenService
-from support_ops.db.models import Role, User
+from support_ops.db.models import OperatorSession, Role, User
 from support_ops.llm.base import ModelRequest, ModelResponse
 from support_ops.llm.scripted import call, say
 
-from .factories import Tenant
+from .factories import Tenant, access_token
 from .harness import Harness, RecordingProvider
 
 SCRIPT = [call(("get_customer", {}), ("list_orders", {})), say("Done.")]
@@ -41,8 +42,7 @@ async def stream_url(app: FastAPI) -> AsyncIterator[str]:
 
 
 def token(tenant: Tenant, role: Role = Role.VIEWER) -> str:
-    user = tenant.users[role]
-    return TokenService(tenant.settings).issue(user.id, user.org_id)
+    return access_token(tenant.settings, tenant.users[role])
 
 
 @asynccontextmanager
@@ -154,15 +154,56 @@ async def test_a_client_that_never_authenticates_is_disconnected(
         assert await drain(websocket) == ([], 4401)
 
 
-async def test_a_deactivated_operator_loses_an_open_stream(
+async def test_a_browser_gets_a_token_that_only_opens_one_stream(
+    client: httpx.AsyncClient, stream_url: str, harness: Harness, acme: Tenant, globex: Tenant
+) -> None:
+    run, other = await harness.play(SCRIPT), await harness.play(SCRIPT)
+    path = f"/v1/runs/{run.id}/stream-token"
+    outsider = await client.post(path, headers=globex.headers(Role.ADMIN))
+    issued = await client.post(path, headers=acme.headers(Role.VIEWER))
+    narrow = issued.json()["token"]
+
+    assert outsider.status_code == 404
+    async with subscribe(stream_url, run.id, narrow) as websocket:
+        events, code = await drain(websocket)
+    assert (len(events), code) == (run.last_event_seq, 1000)
+    async with subscribe(stream_url, other.id, narrow) as websocket:
+        assert await drain(websocket) == ([], 4401)
+    as_access_token = await client.get("/v1/auth/me", headers={"Authorization": f"Bearer {narrow}"})
+    assert as_access_token.status_code == 401
+
+
+async def test_only_listed_origins_can_open_a_stream_from_a_browser(
     stream_url: str, harness: Harness, acme: Tenant
+) -> None:
+    run = await harness.play(SCRIPT)
+    url = f"{stream_url}/{run.id}/events/stream"
+
+    with pytest.raises(InvalidStatus) as refused:
+        async with connect(url, origin=Origin("https://evil.example")):
+            pass
+    assert refused.value.response.status_code == 403
+
+    async with connect(url, origin=Origin("https://console.example")) as websocket:
+        await websocket.send(json.dumps({"token": token(acme)}))
+        _, code = await drain(websocket)
+    assert code == 1000
+
+
+@pytest.mark.parametrize(
+    "ending",
+    [update(User).values(is_active=False), update(OperatorSession).values(ended_at=func.now())],
+    ids=["deactivated", "logged_out"],
+)
+async def test_an_operator_whose_access_ends_loses_an_open_stream(
+    stream_url: str, harness: Harness, acme: Tenant, ending: Update
 ) -> None:
     run_id = await harness.start()
 
     async with subscribe(stream_url, run_id, token(acme)) as websocket:
         await receive(websocket, 1)
         async with harness.db.org_session(acme.org.id) as session:
-            await session.execute(update(User).values(is_active=False))
+            await session.execute(ending)
         await harness.worker(RecordingProvider(SCRIPT)).run_until_idle()
 
         assert await drain(websocket) == ([], 4401)

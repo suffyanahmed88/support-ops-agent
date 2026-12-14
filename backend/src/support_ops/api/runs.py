@@ -11,7 +11,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from support_ops.agent.states import CallStatus, RunStatus
-from support_ops.api.deps import Agent, SessionDep, SnapshotDep, StateDep, Viewer
+from support_ops.api.deps import Agent, ClaimsDep, SessionDep, SnapshotDep, StateDep, Viewer
 from support_ops.api.pagination import Before, Limit, Page, older_than
 from support_ops.db.models import Run, RunStep, ToolCall
 from support_ops.errors import NotFoundError
@@ -133,6 +133,19 @@ async def get_run(run_id: uuid.UUID, _: Viewer, session: SnapshotDep) -> RunDeta
             for step in steps
         ],
     )
+
+
+class StreamTokenResponse(BaseModel):
+    token: str
+
+
+@router.post("/runs/{run_id}/stream-token")
+async def create_stream_token(
+    run_id: uuid.UUID, _: Viewer, claims: ClaimsDep, state: StateDep, session: SessionDep
+) -> StreamTokenResponse:
+    """A token that a browser can use to open the event stream of this run."""
+    await _find_run(session, run_id)
+    return StreamTokenResponse(token=state.tokens.issue_for_stream(claims, run_id))
 
 
 @router.get("/runs/{run_id}/events")

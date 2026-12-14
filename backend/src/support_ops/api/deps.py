@@ -12,7 +12,7 @@ from starlette.requests import HTTPConnection
 
 from support_ops.agent.tools import ToolRegistry
 from support_ops.auth.principal import Principal, load_principal
-from support_ops.auth.tokens import TokenService
+from support_ops.auth.tokens import TokenClaims, TokenService
 from support_ops.config import Settings
 from support_ops.db.models import Role
 from support_ops.db.session import Database
@@ -48,12 +48,20 @@ StateDep = Annotated[AppState, Depends(get_state)]
 _bearer = HTTPBearer(auto_error=False)
 
 
-async def get_principal(
+async def get_claims(
     state: StateDep, credentials: Annotated[HTTPAuthorizationCredentials | None, Depends(_bearer)]
-) -> Principal:
+) -> TokenClaims:
     if credentials is None:
         raise AuthenticationError("Send an access token in the Authorization header.")
-    return await load_principal(state.db, state.tokens.verify(credentials.credentials))
+    return state.tokens.verify(credentials.credentials)
+
+
+# Says who a token was made for. Only a role below proves that it is still valid.
+ClaimsDep = Annotated[TokenClaims, Depends(get_claims)]
+
+
+async def get_principal(state: StateDep, claims: ClaimsDep) -> Principal:
+    return await load_principal(state.db, claims)
 
 
 def _require(role: Role) -> Callable[[Principal], Awaitable[Principal]]:

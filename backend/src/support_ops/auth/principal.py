@@ -3,8 +3,9 @@
 import uuid
 from dataclasses import dataclass
 
+from support_ops.auth.sessions import find_session
 from support_ops.auth.tokens import TokenClaims
-from support_ops.db.models import Role, User
+from support_ops.db.models import Role
 from support_ops.db.session import Database
 from support_ops.errors import AuthenticationError
 
@@ -24,7 +25,8 @@ class Principal:
 
 async def load_principal(db: Database, claims: TokenClaims) -> Principal:
     async with db.org_session(claims.org_id) as session:
-        user = await session.get(User, claims.user_id)
-    if user is None or not user.is_active:
-        raise AuthenticationError("This account is not active.", code="invalid_token")
+        found = await find_session(session, claims)
+    if found is None:
+        raise AuthenticationError("This session has ended.", code="invalid_token")
+    user, _ = found
     return Principal(user_id=user.id, org_id=user.org_id, role=user.role)

@@ -6,7 +6,15 @@ from datetime import UTC, datetime, timedelta
 
 from support_ops.auth.tokens import TokenService
 from support_ops.config import Settings
-from support_ops.db.models import Customer, Order, OrderStatus, Organization, Role, User
+from support_ops.db.models import (
+    Customer,
+    OperatorSession,
+    Order,
+    OrderStatus,
+    Organization,
+    Role,
+    User,
+)
 from support_ops.db.session import Database
 from support_ops.policy.engine import Rules
 from support_ops.services.policy_rules import add_rules
@@ -51,11 +59,28 @@ async def create_user(
     )
     async with db.org_session(org.id) as session:
         session.add(user)
+        await session.flush()
+        # Every test user is logged in. The session shares the user's id, so that a token
+        # can be made without asking the database.
+        session.add(
+            OperatorSession(
+                id=user.id,
+                org_id=org.id,
+                user_id=user.id,
+                expires_at=datetime.now(UTC) + timedelta(hours=1),
+            )
+        )
     return user
 
 
+def access_token(settings: Settings, user: User) -> str:
+    ends_at = datetime.now(UTC) + timedelta(hours=1)
+    token, _ = TokenService(settings).issue(user.id, user.org_id, user.id, session_ends_at=ends_at)
+    return token
+
+
 def auth_headers(settings: Settings, user: User) -> dict[str, str]:
-    return {"Authorization": f"Bearer {TokenService(settings).issue(user.id, user.org_id)}"}
+    return {"Authorization": f"Bearer {access_token(settings, user)}"}
 
 
 async def create_customer(db: Database, org: Org, name: str = "casey") -> Customer:

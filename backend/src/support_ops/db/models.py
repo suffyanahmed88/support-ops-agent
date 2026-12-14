@@ -103,6 +103,22 @@ class User(Base, OrgScoped, CreatedAt):
     is_active: Mapped[bool] = mapped_column(default=True)
 
 
+class OperatorSession(Base, OrgScoped, CreatedAt):
+    """One login. Expired rows are removed when the same user logs in again."""
+
+    __tablename__ = "operator_sessions"
+    __table_args__ = (
+        ForeignKeyConstraint(["org_id", "user_id"], ["users.org_id", "users.id"]),
+        Index(None, "user_id"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    user_id: Mapped[uuid.UUID]
+    expires_at: Mapped[datetime]
+    # Set by logging out.
+    ended_at: Mapped[datetime | None]
+
+
 class AuditEntry(Base, OrgScoped):
     """Append-only. The application role cannot update or delete, and a trigger refuses both."""
 

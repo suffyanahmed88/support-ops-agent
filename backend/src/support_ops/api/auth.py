@@ -1,14 +1,16 @@
-"""Login and the current operator."""
+"""Login, renewal, logout and the current operator."""
 
 import uuid
+from datetime import UTC, datetime, timedelta
 
 from fastapi import APIRouter, Request
 from pydantic import BaseModel, Field, SecretStr
 from sqlalchemy import select
 
-from support_ops.api.deps import SessionDep, StateDep, Viewer
+from support_ops.api.deps import AppState, ClaimsDep, SessionDep, StateDep, Viewer
 from support_ops.auth.passwords import verify_password
-from support_ops.db.models import Role, User
+from support_ops.auth.sessions import end_session, find_session, start_session
+from support_ops.db.models import OperatorSession, Role, User
 from support_ops.errors import AuthenticationError
 from support_ops.logging import get_logger
 from support_ops.services.audit import Actor, record_audit
@@ -37,6 +39,14 @@ class OperatorResponse(BaseModel):
     role: Role
 
 
+def _token_response(state: AppState, opened: OperatorSession) -> TokenResponse:
+    token, claims = state.tokens.issue(
+        opened.user_id, opened.org_id, opened.id, session_ends_at=opened.expires_at
+    )
+    remaining = claims.expires_at - datetime.now(UTC)
+    return TokenResponse(access_token=token, expires_in=round(remaining.total_seconds()))
+
+
 @router.post("/login")
 async def login(body: LoginRequest, request: Request, state: StateDep) -> TokenResponse:
     email = body.email.strip().lower()
@@ -52,16 +62,41 @@ async def login(body: LoginRequest, request: Request, state: StateDep) -> TokenR
         user.password_hash if user else None, body.password.get_secret_value()
     )
     succeeded = user is not None and user.is_active and password_matches
+    opened = None
     if user is not None:
         async with state.db.org_session(user.org_id) as session:
             action = "auth.login_succeeded" if succeeded else "auth.login_failed"
             record_audit(session, user.org_id, Actor.user(user.id), action, ("user", user.id))
-    if user is None or not succeeded:
+            if succeeded:
+                lifetime = timedelta(hours=state.settings.session_hours)
+                opened = await start_session(session, user, lifetime)
+    if opened is None:
         logger.info("auth.login_failed")
         raise AuthenticationError("The email or password is incorrect.", code="invalid_credentials")
-    return TokenResponse(
-        access_token=state.tokens.issue(user.id, user.org_id),
-        expires_in=int(state.tokens.lifetime.total_seconds()),
+    return _token_response(state, opened)
+
+
+@router.post("/renew")
+async def renew(
+    _: Viewer, claims: ClaimsDep, state: StateDep, session: SessionDep
+) -> TokenResponse:
+    """Exchange a valid access token for a fresh one, until the login session ends."""
+    found = await find_session(session, claims)
+    if found is None:
+        raise AuthenticationError("This session has ended.", code="invalid_token")
+    return _token_response(state, found[1])
+
+
+@router.post("/logout", status_code=204)
+async def logout(principal: Viewer, claims: ClaimsDep, session: SessionDep) -> None:
+    """End the session. Every token issued for it stops working."""
+    await end_session(session, claims)
+    record_audit(
+        session,
+        principal.org_id,
+        Actor.user(principal.user_id),
+        "auth.logged_out",
+        ("user", principal.user_id),
     )
 
 

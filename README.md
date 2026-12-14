@@ -122,7 +122,7 @@ scores here.
   recording how they turned out.
 - A run waiting for approval waits indefinitely. Approvals do not expire, and runs cannot be
   cancelled.
-- There is no user management API and no refresh token. Operators log in again after 15 minutes.
+- There is no user management, no password reset and no second factor.
 - Rate limits are per process, and behind a reverse proxy the client address is the proxy's.
 - Every organisation uses one currency, and amounts are formatted with two decimals in the demo.
 - If a database constraint fails unexpectedly, the logged error can include the offending row.

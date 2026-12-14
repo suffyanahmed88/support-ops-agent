@@ -29,12 +29,15 @@ class Settings(BaseSettings):
     database_max_overflow: int = Field(default=5, ge=0, le=50)
     database_statement_timeout_seconds: float = Field(default=10.0, gt=0)
 
-    # Browser origins allowed to call the API, for example ["https://support.example.com"].
+    # Browser origins allowed to call the API and to open event streams, for example
+    # ["https://support.example.com"].
     cors_origins: list[str] = []
     max_body_bytes: int = Field(default=64 * 1024, ge=1024)
 
     secret_key: SecretStr = SecretStr(DEVELOPMENT_SECRET)
     access_token_minutes: int = Field(default=15, ge=1, le=60)
+    # How long an access token can be renewed before the operator has to log in again.
+    session_hours: int = Field(default=12, ge=1, le=72)
     login_attempts_per_address: int = Field(default=30, ge=1)
     login_attempts_per_account: int = Field(default=5, ge=1)
     tickets_per_minute: int = Field(default=60, ge=1)

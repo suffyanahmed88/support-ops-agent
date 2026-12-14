@@ -4,11 +4,12 @@ import httpx
 import jwt
 import pytest
 from fastapi import FastAPI
-from sqlalchemy import select, update
+from sqlalchemy import select, text, update
+from sqlalchemy.ext.asyncio import AsyncConnection
 
 from support_ops.auth.passwords import hash_password
 from support_ops.config import Settings
-from support_ops.db.models import AuditEntry, Role, User
+from support_ops.db.models import AuditEntry, OperatorSession, Role, User
 from support_ops.db.session import Database
 from support_ops.errors import RateLimitedError
 from support_ops.rate_limit import RateLimiter
@@ -92,6 +93,58 @@ async def test_deactivation_applies_to_tokens_already_issued(
         await session.execute(update(User).values(is_active=False))
 
     assert (await client.get("/v1/auth/me", headers=headers)).status_code == 401
+
+
+def bearer(response: httpx.Response) -> dict[str, str]:
+    return {"Authorization": f"Bearer {response.json()['access_token']}"}
+
+
+async def test_a_token_can_be_renewed_until_the_session_ends(
+    client: httpx.AsyncClient, db: Database, owner: AsyncConnection
+) -> None:
+    acme = await create_org(db, "acme")
+    user = await create_user(db, acme, Role.AGENT, password_hash=hash_password(PASSWORD))
+
+    async def session_ends_in(seconds: int) -> None:
+        ends_at = datetime.now(UTC) + timedelta(seconds=seconds)
+        await owner.execute(update(OperatorSession).values(expires_at=ends_at))
+
+    first = await login(client, user.email, PASSWORD)
+    second = await client.post("/v1/auth/renew", headers=bearer(first))
+    assert second.json()["expires_in"] == 900
+    assert (await client.get("/v1/auth/me", headers=bearer(second))).status_code == 200
+
+    await session_ends_in(60)
+    last = await client.post("/v1/auth/renew", headers=bearer(second))
+    assert 50 < last.json()["expires_in"] <= 60
+
+    await session_ends_in(-1)
+    for path in ("/v1/auth/renew", "/v1/auth/logout"):
+        assert (await client.post(path, headers=bearer(last))).status_code == 401
+    # The next login tidies up what has expired.
+    await login(client, user.email, PASSWORD)
+    assert await owner.scalar(text("SELECT count(*) FROM operator_sessions")) == 1
+
+
+async def test_logging_out_ends_every_token_of_that_session_only(
+    client: httpx.AsyncClient, db: Database
+) -> None:
+    acme = await create_org(db, "acme")
+    user = await create_user(db, acme, Role.AGENT, password_hash=hash_password(PASSWORD))
+    laptop, phone = [await login(client, user.email, PASSWORD) for _ in range(2)]
+    renewed = await client.post("/v1/auth/renew", headers=bearer(laptop))
+
+    response = await client.post("/v1/auth/logout", headers=bearer(laptop))
+
+    assert response.status_code == 204
+    statuses = [
+        (await client.get("/v1/auth/me", headers=bearer(login_))).status_code
+        for login_ in (laptop, renewed, phone)
+    ]
+    assert statuses == [401, 401, 200]
+    async with db.org_session(acme.id) as session:
+        audited = (await session.scalars(select(AuditEntry.action))).all()
+    assert audited[-1] == "auth.logged_out"
 
 
 @pytest.mark.parametrize("change", ["expired", "other_key", "other_audience", "no_expiry"])

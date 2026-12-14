@@ -2,10 +2,12 @@
 
 Protocol:
 
-1. The client connects and sends ``{"token": "<access token>", "after": <last seq seen>}``.
+1. The client connects and sends ``{"token": "<token>", "after": <last seq seen>}``, with an
+   access token or with one made for this stream (``POST /v1/runs/{id}/stream-token``).
    The token travels in a message and not in the URL, because URLs end up in access logs
    and browser history. Nothing is accepted from a cookie, so another site cannot open an
-   authenticated stream on a visitor's behalf.
+   authenticated stream on a visitor's behalf. A browser on an origin that is not on the
+   list is turned away before that.
 2. The server sends every event after the cursor, first the stored ones and then new ones
    as they are committed. Both come from the same query, so there is no seam between
    replay and live where an event could be lost or repeated.
@@ -25,8 +27,9 @@ from support_ops.agent.states import ACTIVE_RUN_STATUSES
 from support_ops.api.deps import AppState, get_state
 from support_ops.api.runs import EventResponse
 from support_ops.auth.principal import load_principal
+from support_ops.auth.sessions import find_session
 from support_ops.auth.tokens import TokenClaims
-from support_ops.db.models import Run, User
+from support_ops.db.models import Run
 from support_ops.errors import AuthenticationError
 from support_ops.services.events import MAX_EVENTS_PER_READ, read_events
 
@@ -52,6 +55,11 @@ class Subscribe(BaseModel):
 @router.websocket("/v1/runs/{run_id}/events/stream")
 async def stream_events(websocket: WebSocket, run_id: uuid.UUID) -> None:
     state = get_state(websocket)
+    # Only browsers send this header, and a page cannot forge it.
+    origin = websocket.headers.get("origin")
+    if origin is not None and origin not in state.settings.cors_origins:
+        await websocket.close()  # before accepting, so the handshake is answered with 403
+        return
     await websocket.accept()
     if state.streams.locked():
         await websocket.close(Close.TOO_MANY, "too many open streams")
@@ -72,7 +80,7 @@ async def _serve(websocket: WebSocket, state: AppState, run_id: uuid.UUID) -> Cl
     try:
         async with asyncio.timeout(state.settings.stream_auth_timeout_seconds):
             subscribe = Subscribe.model_validate_json(await websocket.receive_text())
-        claims = state.tokens.verify(subscribe.token.get_secret_value())
+        claims = state.tokens.verify_for_stream(subscribe.token.get_secret_value(), run_id)
         await load_principal(state.db, claims)
     except (ValidationError, KeyError):
         return Close.BAD_REQUEST
@@ -107,10 +115,10 @@ async def _send_events(
         while True:
             changed.clear()
             async with state.db.org_session(claims.org_id) as session:
-                user = await session.get(User, claims.user_id)
+                operator = await find_session(session, claims)
                 run = await session.get(Run, run_id)
                 events = await read_events(session, run_id, after=cursor)
-            if user is None or not user.is_active:
+            if operator is None:
                 return Close.UNAUTHENTICATED
             if run is None:
                 return Close.NOT_FOUND
