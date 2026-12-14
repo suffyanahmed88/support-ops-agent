@@ -1,3 +1,5 @@
+import { test as plainTest } from "@playwright/test";
+
 import { expectAccessible } from "./accessibility";
 import { signedInAs, signIn } from "./operators";
 import { expect, test } from "./test";
@@ -65,13 +67,15 @@ test("a link cannot send somebody to another site after signing in", async ({ pa
 
 test.describe("requests from elsewhere", () => {
   test.use({ storageState: signedInAs("agent") });
+  plainTest.use({ storageState: signedInAs("agent") });
 
-  test("another site cannot trigger an action", async ({ page }) => {
+  // Without the console check, because the page reports the request that is cut off here.
+  plainTest("another site cannot trigger an action", async ({ page }) => {
     await page.goto("/tickets");
     const submitted = page.waitForRequest((request) => request.method() === "POST");
     // Record the genuine request and keep it from arriving.
     await page.route("**/*", (route) =>
-      route.request().method() === "POST" ? undefined : route.continue(),
+      route.request().method() === "POST" ? route.abort() : route.continue(),
     );
     await page.getByRole("button", { name: "Sign out" }).click();
     const action = await submitted;
@@ -83,7 +87,7 @@ test.describe("requests from elsewhere", () => {
       data: action.postDataBuffer() ?? undefined,
     });
     expect(response.status()).toBeGreaterThanOrEqual(400);
-    await page.unrouteAll({ behavior: "ignoreErrors" });
+    await page.unrouteAll();
     await page.reload();
     await expect(page.getByRole("heading", { name: "Tickets" })).toBeVisible();
   });

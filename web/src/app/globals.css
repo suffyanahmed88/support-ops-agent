@@ -347,6 +347,80 @@ textarea {
   color: var(--info);
 }
 
+.filter ul {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  list-style: none;
+  margin: 0 0 1rem;
+  padding: 0;
+}
+
+.filter a {
+  display: block;
+  padding: 0.35rem 0.9rem;
+  border: 1px solid var(--control-line);
+  border-radius: 1.25rem;
+  background: var(--paper);
+  color: var(--ink);
+  text-decoration: none;
+}
+
+.filter a:hover {
+  border-color: var(--brand);
+}
+
+.filter a[aria-current] {
+  background: var(--brand);
+  border-color: var(--brand);
+  color: #fff;
+}
+
+.pager {
+  display: flex;
+  justify-content: flex-end;
+  gap: 1.5rem;
+}
+
+.pager a {
+  padding: 0.5rem 0;
+}
+
+/* Details */
+
+.meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.25rem 1rem;
+  overflow-wrap: anywhere;
+}
+
+.card {
+  background: var(--paper);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  padding: 1rem 1.25rem;
+  margin: 0 0 1rem;
+}
+
+.untrusted {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.entries {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.entries > li + li {
+  border-top: 1px solid var(--line);
+  margin-top: 1rem;
+  padding-top: 1rem;
+}
+
 @media (prefers-reduced-motion: no-preference) {
   a,
   .button {

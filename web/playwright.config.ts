@@ -36,7 +36,8 @@ export default defineConfig({
     },
     {
       name: "web",
-      command: "npm start",
+      // E2E_DEV=1 saves the build while working. Some sign-in tests need the real one.
+      command: process.env.E2E_DEV ? "npm run dev" : "npm start",
       url: "http://127.0.0.1:8101/login",
       timeout: 60_000,
       reuseExistingServer: false,
