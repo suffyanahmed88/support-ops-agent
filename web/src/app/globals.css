@@ -421,6 +421,102 @@ textarea {
   padding-top: 1rem;
 }
 
+.card form {
+  margin-top: 1rem;
+}
+
+.facts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 1.25rem;
+}
+
+.values {
+  margin: 0.25rem 0;
+}
+
+.values > div {
+  display: grid;
+  grid-template-columns: minmax(6rem, 11rem) minmax(0, 1fr);
+  gap: 0 1rem;
+  padding: 0.2rem 0;
+}
+
+.values dt {
+  color: var(--ink-soft);
+  overflow-wrap: anywhere;
+}
+
+.values dd {
+  margin: 0;
+}
+
+/* Runs */
+
+.columns {
+  display: grid;
+  grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
+  gap: 1.5rem;
+  align-items: start;
+}
+
+.steps,
+.events {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.call {
+  border-left: 3px solid var(--line);
+  padding-left: 0.9rem;
+  margin-top: 0.9rem;
+}
+
+.call .meta {
+  margin-bottom: 0.25rem;
+}
+
+summary {
+  cursor: pointer;
+  padding: 0.25rem 0;
+}
+
+.events li {
+  display: grid;
+  border-left: 3px solid var(--line);
+  padding: 0 0 0.75rem 0.9rem;
+}
+
+.events .hint {
+  font-size: 0.8rem;
+}
+
+.stream {
+  border-left: 3px solid var(--line);
+  padding-left: 0.9rem;
+}
+
+.stream-live {
+  border-left-color: var(--good);
+}
+
+.stream-reconnecting {
+  border-left-color: #c58a00;
+}
+
+.stream-signed-out,
+.stream-stopped {
+  border-left-color: var(--bad);
+}
+
+@media (max-width: 48rem) {
+  .columns,
+  .values > div {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
 @media (prefers-reduced-motion: no-preference) {
   a,
   .button {
