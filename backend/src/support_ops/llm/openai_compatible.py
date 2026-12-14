@@ -83,13 +83,14 @@ class OpenAICompatibleProvider:
     def __init__(
         self,
         *,
+        name: str,
         api_key: str,
         base_url: str,
         model: str,
         timeout_seconds: float,
         price: Price | None,
     ) -> None:
-        self.name = self.name_for(model)
+        self.name = name
         self._model = model
         self._price = price
         self._client = AsyncOpenAI(
@@ -99,10 +100,6 @@ class OpenAICompatibleProvider:
             # The runtime retries. It survives a restart and does not hold a worker meanwhile.
             max_retries=0,
         )
-
-    @staticmethod
-    def name_for(model: str) -> str:
-        return f"openai-compatible/{model}"
 
     async def close(self) -> None:
         await self._client.close()

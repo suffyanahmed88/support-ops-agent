@@ -91,6 +91,7 @@ class AnthropicProvider:
     def __init__(
         self,
         *,
+        name: str,
         api_key: str,
         base_url: str,
         model: str,
@@ -98,7 +99,7 @@ class AnthropicProvider:
         timeout_seconds: float,
         price: Price | None,
     ) -> None:
-        self.name = self.name_for(model)
+        self.name = name
         self._model = model
         self._effort = effort
         self._price = price
@@ -109,10 +110,6 @@ class AnthropicProvider:
             # The runtime retries. It survives a restart and does not hold a worker meanwhile.
             max_retries=0,
         )
-
-    @staticmethod
-    def name_for(model: str) -> str:
-        return f"anthropic/{model}"
 
     async def close(self) -> None:
         await self._client.close()

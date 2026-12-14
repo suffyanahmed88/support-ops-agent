@@ -47,7 +47,7 @@ select = [
 
 [tool.ruff.lint.per-file-ignores]
 "src/support_ops/db/migrations/versions/*" = ["E501"]
-"tests/**" = ["S101", "S105", "S106", "S107"]
+"tests/**" = ["S101", "S105", "S106", "S107", "S603"]
 "scripts/**" = ["S105"]
 "devtools/**" = ["S603"]
 "evals/**" = ["S105", "S106"]

@@ -5,6 +5,8 @@ No test calls a real model API. The answers follow the public API references.
 
 import json
 import logging
+import subprocess
+import sys
 from collections.abc import AsyncIterator, Iterator
 from decimal import Decimal
 from typing import Any, ClassVar
@@ -529,6 +531,14 @@ def test_a_provider_without_its_settings_is_refused(settings: Settings) -> None:
     # The API needs only the name, so it can run without the key.
     assert provider_name(anthropic) == "anthropic/claude-opus-5-5"
     assert provider_name(settings) == build_provider(settings).name
+
+
+def test_an_unused_sdk_is_not_loaded() -> None:
+    script = (
+        "import sys, support_ops.main; print({'anthropic', 'openai'}.intersection(sys.modules))"
+    )
+    loaded = subprocess.run([sys.executable, "-c", script], capture_output=True, text=True)
+    assert loaded.stdout.strip() == "set()"
 
 
 def test_costs_follow_the_price_list() -> None:

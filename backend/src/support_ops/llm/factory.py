@@ -1,10 +1,12 @@
-"""Choosing the model provider from the settings."""
+"""Choosing the model provider from the settings.
+
+An adapter is imported only when it is used. Each SDK takes tens of megabytes and, on a
+cold start, seconds to load.
+"""
 
 from support_ops.config import Settings
-from support_ops.llm.anthropic_api import AnthropicProvider
 from support_ops.llm.base import ModelProvider
 from support_ops.llm.demo import demo_provider
-from support_ops.llm.openai_compatible import OpenAICompatibleProvider
 from support_ops.llm.pricing import ANTHROPIC_PRICES
 
 DEFAULT_ANTHROPIC_MODEL = "claude-opus-5-5"
@@ -20,9 +22,9 @@ def provider_name(settings: Settings) -> str:
         case "scripted":
             return "scripted"
         case "anthropic":
-            return AnthropicProvider.name_for(settings.model_name or DEFAULT_ANTHROPIC_MODEL)
+            return f"anthropic/{settings.model_name or DEFAULT_ANTHROPIC_MODEL}"
         case "openai_compatible":
-            return OpenAICompatibleProvider.name_for(_required(settings, "model_name"))
+            return f"openai-compatible/{_required(settings, 'model_name')}"
 
 
 def build_provider(settings: Settings) -> ModelProvider:
@@ -31,8 +33,11 @@ def build_provider(settings: Settings) -> ModelProvider:
         case "scripted":
             return demo_provider()
         case "anthropic":
+            from support_ops.llm.anthropic_api import AnthropicProvider
+
             model = settings.model_name or DEFAULT_ANTHROPIC_MODEL
             return AnthropicProvider(
+                name=provider_name(settings),
                 api_key=_required(settings, "anthropic_api_key"),
                 base_url=settings.anthropic_base_url,
                 model=model,
@@ -41,7 +46,10 @@ def build_provider(settings: Settings) -> ModelProvider:
                 price=settings.model_price or ANTHROPIC_PRICES.get(model),
             )
         case "openai_compatible":
+            from support_ops.llm.openai_compatible import OpenAICompatibleProvider
+
             return OpenAICompatibleProvider(
+                name=provider_name(settings),
                 api_key=_required(settings, "openai_api_key"),
                 base_url=settings.openai_base_url,
                 model=_required(settings, "model_name"),
