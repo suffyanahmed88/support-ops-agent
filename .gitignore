@@ -11,15 +11,20 @@ build/
 .coverage
 htmlcov/
 eval-report.json
+backend/openapi.json
 
 # Local configuration (never commit real settings)
 .env
 .env.*
 !.env.example
 
-# Node (dashboard, later stage)
+# Node (dashboard)
 node_modules/
 .next/
+next-env.d.ts
+*.tsbuildinfo
+test-results/
+playwright-report/
 
 # Editors and OS
 .idea/

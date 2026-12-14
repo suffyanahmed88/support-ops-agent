@@ -1,7 +1,8 @@
-"""Command line: ``python -m support_ops {api,worker,seed}``."""
+"""Command line: ``python -m support_ops {api,worker,seed,openapi}``."""
 
 import argparse
 import asyncio
+import json
 
 import uvicorn
 
@@ -33,6 +34,7 @@ def main() -> None:
     api.add_argument("--port", type=int, default=8100)
     commands.add_parser("worker", help="process runs without serving the API")
     commands.add_parser("seed", help="create fictional demo data (development only)")
+    commands.add_parser("openapi", help="print the API description (needs no settings)")
     arguments = parser.parse_args()
 
     if arguments.command == "worker":
@@ -40,6 +42,10 @@ def main() -> None:
         return
     if arguments.command == "seed":
         asyncio.run(run_seed(get_settings()))
+        return
+
+    if arguments.command == "openapi":
+        print(json.dumps(create_app(Settings(environment="development")).openapi(), indent=2))
         return
 
     settings = get_settings()

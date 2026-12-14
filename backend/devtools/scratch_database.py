@@ -1,4 +1,4 @@
-"""Throwaway databases for the tests and the evaluation."""
+"""Throwaway databases for the tests, the evaluation and the browser tests."""
 
 import asyncio
 import os
@@ -10,7 +10,7 @@ from sqlalchemy import make_url, text
 from sqlalchemy.ext.asyncio import create_async_engine
 
 BACKEND_DIR = Path(__file__).resolve().parent.parent
-SCRATCH_SUFFIXES = ("_test", "_eval")
+SCRATCH_SUFFIXES = ("_test", "_eval", "_e2e")
 
 
 def recreate_and_migrate(owner_url: str) -> None:
