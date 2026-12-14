@@ -3,7 +3,10 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 
-const links = [{ href: "/tickets", label: "Tickets" }];
+const links = [
+  { href: "/tickets", label: "Tickets" },
+  { href: "/approvals", label: "Approvals" },
+];
 
 export function Navigation() {
   const pathname = usePathname();

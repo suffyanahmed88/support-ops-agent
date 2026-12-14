@@ -8,7 +8,7 @@ import { streamUrl } from "@/lib/config";
 import { RUN_STATUS, words } from "@/lib/labels";
 import { cost, provenance } from "@/lib/provenance";
 import { read } from "@/lib/session";
-import type { RunDetail, RunEvent } from "@/lib/types";
+import type { ApprovalPage, RunDetail, RunEvent } from "@/lib/types";
 import { visibleText } from "@/lib/visible-text";
 
 import { LiveEvents } from "./live-events";
@@ -23,6 +23,10 @@ export default async function RunPage({ params }: PageProps<"/runs/[id]">) {
   // Events first: whatever happens after this read arrives through the stream.
   const events = await readEvents(id);
   const run = await read<RunDetail>(`/v1/runs/${id}`);
+  const held =
+    run.status === "awaiting_approval"
+      ? await read<ApprovalPage>(`/v1/approvals?status=pending&run_id=${id}`)
+      : null;
   const [label, tone] = RUN_STATUS[run.status];
   return (
     <>
@@ -41,6 +45,12 @@ export default async function RunPage({ params }: PageProps<"/runs/[id]">) {
           </span>
         )}
       </p>
+      {held?.items.map((approval) => (
+        <p key={approval.id} className="notice notice-warn">
+          The agent is waiting for a person.{" "}
+          <Link href={`/approvals/${approval.id}`}>Review the held action</Link>
+        </p>
+      ))}
       {run.stop_reason && (
         <p className="notice notice-bad">
           The run stopped early: {visibleText(words(run.stop_reason))}.

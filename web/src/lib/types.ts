@@ -16,4 +16,7 @@ export type RunEvent = Schemas["EventResponse"];
 export type Step = Schemas["StepResponse"];
 export type ToolCall = Schemas["ToolCallResponse"];
 export type CallStatus = Schemas["CallStatus"];
+export type Approval = Schemas["ApprovalResponse"];
+export type ApprovalPage = Schemas["Page_ApprovalResponse_"];
+export type ApprovalStatus = Schemas["ApprovalStatus"];
 export type TicketStatus = Schemas["TicketStatus"];

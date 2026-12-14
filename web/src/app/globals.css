@@ -231,6 +231,22 @@ textarea {
   cursor: progress;
 }
 
+.button-bad {
+  background: var(--paper);
+  border-color: var(--bad);
+  color: var(--bad);
+}
+
+.button-bad:hover {
+  background: var(--bad-ground);
+}
+
+.buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+}
+
 .button-quiet {
   background: transparent;
   border-color: currentColor;

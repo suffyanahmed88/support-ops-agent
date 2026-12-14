@@ -1,6 +1,6 @@
 import type { Tone } from "@/components/badge";
 
-import type { CallStatus, RunStatus, TicketStatus } from "./types";
+import type { ApprovalStatus, CallStatus, RunStatus, TicketStatus } from "./types";
 
 type Label = readonly [text: string, tone: Tone];
 
@@ -9,6 +9,12 @@ export const TICKET_STATUS: Record<TicketStatus, Label> = {
   in_progress: ["In progress", "plain"],
   answered: ["Answered", "good"],
   needs_human: ["Needs a person", "warn"],
+};
+
+export const APPROVAL_STATUS: Record<ApprovalStatus, Label> = {
+  pending: ["Waiting for a decision", "warn"],
+  approved: ["Approved", "good"],
+  rejected: ["Rejected", "bad"],
 };
 
 export const RUN_STATUS: Record<RunStatus, Label> = {
