@@ -8,7 +8,9 @@ import logging
 import subprocess
 import sys
 from collections.abc import AsyncIterator, Iterator
+from contextlib import contextmanager, redirect_stdout
 from decimal import Decimal
+from io import StringIO
 from typing import Any, ClassVar
 
 import pytest
@@ -35,6 +37,7 @@ from support_ops.llm.base import (
 )
 from support_ops.llm.factory import ProviderNotConfiguredError, build_provider, provider_name
 from support_ops.llm.pricing import ANTHROPIC_PRICES, Price
+from support_ops.logging import configure_logging
 
 from .fake_model_server import Answer, FakeModelServer, fake_model_server
 from .harness import Harness
@@ -499,19 +502,49 @@ async def test_a_requested_pause_delays_the_retry(
     assert 110 < (run.available_at - run.created_at).total_seconds() < 180
 
 
+@contextmanager
+def app_logging() -> Iterator[StringIO]:
+    """What the application's own logging set-up writes, at its most talkative."""
+    root = logging.getLogger()
+    handlers, level = root.handlers, root.level
+    output = StringIO()
+    with redirect_stdout(output):
+        configure_logging("DEBUG")
+    try:
+        yield output
+    finally:
+        root.handlers = handlers
+        root.setLevel(level)
+
+
 async def test_keys_and_customer_text_stay_out_of_the_logs(
-    provider: ModelProvider,
+    harness: Harness,
+    settings: Settings,
     dialect: Dialect,
     server: FakeModelServer,
-    caplog: pytest.LogCaptureFixture,
 ) -> None:
-    caplog.set_level(logging.DEBUG)
-    server.queue(Answer({"error": {"message": KEY}}, status=400), dialect.turn("Hello."))
-    with pytest.raises(ModelRejectedError):
-        await provider.generate(REQUEST)
-    await provider.generate(REQUEST)
+    ticket = "My card number is 4111-PRIVATE-TICKET"
+    provider = build_provider(configure(settings, dialect, server))
+    server.queue(
+        dialect.turn("", ("send_reply", {"body": "PRIVATE-REPLY"})),
+        dialect.turn("PRIVATE-SUMMARY"),
+        # Providers quote the request in their errors.
+        Answer({"error": {"message": f"{KEY} {ticket}"}}, status=400),
+        Answer(f"garbage {ticket}"),
+        Answer({}, status=401),
+    )
+    with app_logging() as output:
+        for _ in range(3):
+            await harness.start(body=ticket)
+            await harness.worker(provider).run_until_idle()
+    await provider.close()
 
-    assert KEY not in caplog.text
+    assert len(server.received) == 5
+    assert ticket in json.dumps(server.received[0].body)
+    logged = output.getvalue()
+    assert "model.rejected" in logged  # so the capture works
+    assert KEY not in logged
+    assert "PRIVATE" not in logged
     assert KEY not in repr(provider)
 
 
