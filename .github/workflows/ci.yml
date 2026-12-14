@@ -1,0 +1,64 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  backend:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: backend
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_USER: supportops
+          POSTGRES_PASSWORD: supportops-dev
+          POSTGRES_DB: supportops
+        ports:
+          - 127.0.0.1:55433:5432
+        options: >-
+          --health-cmd "pg_isready -U supportops -d supportops"
+          --health-interval 3s
+          --health-timeout 3s
+          --health-retries 20
+    env:
+      SUPPORTOPS_MIGRATION_DATABASE_URL: postgresql+asyncpg://supportops:supportops-dev@127.0.0.1:55433/supportops
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - name: Install locked dependencies
+        run: uv sync --locked
+      - name: Lint
+        run: |
+          uv run ruff check .
+          uv run ruff format --check .
+      - name: Type check
+        run: uv run mypy
+      - name: Create the restricted application role
+        run: psql -v ON_ERROR_STOP=1 -h 127.0.0.1 -p 55433 -U supportops -d supportops -f ../infra/postgres/init.sql
+        env:
+          PGPASSWORD: supportops-dev
+      - name: Migrate an empty database, compare it with the models, and roll back
+        run: |
+          uv run alembic upgrade head
+          uv run alembic check
+          uv run alembic downgrade base
+          uv run alembic upgrade head
+      - name: Test
+        run: uv run pytest
+      - name: Build
+        run: uv build
