@@ -46,9 +46,20 @@ class Database:
         self._sessions = async_sessionmaker(self.engine, expire_on_commit=False)
 
     @asynccontextmanager
-    async def org_session(self, org_id: uuid.UUID) -> AsyncIterator[AsyncSession]:
-        """One transaction that can only see and write rows of ``org_id``."""
+    async def org_session(
+        self, org_id: uuid.UUID, *, snapshot: bool = False
+    ) -> AsyncIterator[AsyncSession]:
+        """One transaction that can only see and write rows of ``org_id``.
+
+        By default each statement sees what is committed when it starts. With ``snapshot``
+        the transaction is read-only and all its statements see the same moment. Use it to
+        assemble one answer from several queries while a worker may be writing.
+        """
         async with self._sessions() as session, session.begin():
+            if snapshot:
+                await session.execute(
+                    text("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
+                )
             await session.execute(
                 text("SELECT set_config('app.org_id', :org_id, true)"), {"org_id": str(org_id)}
             )

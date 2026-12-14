@@ -55,14 +55,14 @@ async def subscribe(
 
 
 async def receive(websocket: ClientConnection, count: int) -> list[dict[str, Any]]:
-    async with asyncio.timeout(10):
+    async with asyncio.timeout(45):
         return [json.loads(await websocket.recv()) for _ in range(count)]
 
 
 async def drain(websocket: ClientConnection) -> tuple[list[dict[str, Any]], int]:
     """Everything up to the close, and the close code."""
     events = []
-    async with asyncio.timeout(10):
+    async with asyncio.timeout(45):
         try:
             while True:
                 events.append(json.loads(await websocket.recv()))

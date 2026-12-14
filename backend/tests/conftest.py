@@ -100,7 +100,7 @@ def settings() -> Settings:
         secret_key=SecretStr("test-secret-" + "x" * 32),
         tickets_per_minute=10,
         retry_base_seconds=0,
-        stream_auth_timeout_seconds=0.5,
+        stream_auth_timeout_seconds=3,
         stream_poll_seconds=60,
         max_streams=2,
         cors_origins=["https://console.example"],

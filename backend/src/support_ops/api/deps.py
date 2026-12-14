@@ -81,3 +81,14 @@ async def get_session(
 # Function scope commits before the response is sent. With the default scope a client
 # could receive a success response for a transaction that then failed to commit.
 SessionDep = Annotated[AsyncSession, Depends(get_session, scope="function")]
+
+
+async def get_snapshot(
+    state: StateDep, principal: Annotated[Principal, Depends(get_principal)]
+) -> AsyncIterator[AsyncSession]:
+    async with state.db.org_session(principal.org_id, snapshot=True) as session:
+        yield session
+
+
+# Read-only, for endpoints that build one response from several queries.
+SnapshotDep = Annotated[AsyncSession, Depends(get_snapshot, scope="function")]

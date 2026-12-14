@@ -6,7 +6,7 @@ from support_ops.db.models import Role
 from support_ops.llm.scripted import call, say
 
 from .factories import Tenant
-from .harness import Harness
+from .harness import Harness, RecordingProvider
 
 
 async def open_ticket(client: httpx.AsyncClient, tenant: Tenant) -> str:
@@ -66,3 +66,22 @@ async def test_runs_are_invisible_to_other_organisations(
         assert (await client.get(path, headers=outsider)).status_code == 404
     start = await client.post(f"/v1/tickets/{run.ticket_id}/runs", headers=outsider)
     assert start.status_code == 404
+
+
+async def test_a_run_can_be_read_while_a_worker_is_writing_to_it(
+    client: httpx.AsyncClient, harness: Harness, acme: Tenant
+) -> None:
+    """Steps and calls come from separate queries and must describe the same moment."""
+    run_id = await harness.start()
+    last = 8
+    turns = [call(("get_customer", {}), ("list_orders", {}))] * last + [say("Done.")]
+    worker = asyncio.create_task(harness.worker(RecordingProvider(turns)).run_until_idle())
+
+    async def read_until_done() -> None:
+        while not worker.done():
+            response = await client.get(f"/v1/runs/{run_id}", headers=acme.headers(Role.VIEWER))
+            assert response.status_code == 200
+            for step in response.json()["steps"]:
+                assert len(step["tool_calls"]) == (0 if step["position"] == last else 2)
+
+    await asyncio.gather(worker, *(read_until_done() for _ in range(4)))

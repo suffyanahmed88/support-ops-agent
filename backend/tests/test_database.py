@@ -123,3 +123,17 @@ async def test_a_role_that_bypasses_row_level_security_is_refused(
             await owner_database.check_role()
     finally:
         await owner_database.dispose()
+
+
+async def test_a_snapshot_sees_one_moment_and_cannot_write(db: Database) -> None:
+    acme = await create_org(db, "acme")
+
+    async with db.org_session(acme.id, snapshot=True) as session:
+        before = (await session.scalars(select(User.id))).all()
+        await create_user(db, acme, Role.VIEWER)
+        after = (await session.scalars(select(User.id))).all()
+    with pytest.raises(DBAPIError, match="read-only transaction"):
+        async with db.org_session(acme.id, snapshot=True) as session:
+            await session.execute(update(User).values(is_active=False))
+
+    assert before == after == []

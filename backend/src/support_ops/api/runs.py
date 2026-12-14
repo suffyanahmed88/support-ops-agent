@@ -10,7 +10,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from support_ops.agent.states import CallStatus, RunStatus
-from support_ops.api.deps import Agent, SessionDep, StateDep, Viewer
+from support_ops.api.deps import Agent, SessionDep, SnapshotDep, StateDep, Viewer
 from support_ops.api.pagination import Before, Limit, Page, older_than
 from support_ops.db.models import Run, RunStep, ToolCall
 from support_ops.errors import NotFoundError
@@ -103,7 +103,7 @@ async def list_runs(
 
 
 @router.get("/runs/{run_id}")
-async def get_run(run_id: uuid.UUID, _: Viewer, session: SessionDep) -> RunDetail:
+async def get_run(run_id: uuid.UUID, _: Viewer, session: SnapshotDep) -> RunDetail:
     """A run with everything the agent said, proposed and was allowed to do."""
     run = await _find_run(session, run_id)
     steps = (

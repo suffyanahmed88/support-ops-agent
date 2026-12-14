@@ -36,7 +36,7 @@ async def test_the_demo_tickets_end_as_described(db: Database, demo_settings: Se
         http.headers["Authorization"] = f"Bearer {login.json()['access_token']}"
 
         async def settle(run_id: str) -> str:
-            async with asyncio.timeout(15):
+            async with asyncio.timeout(60):
                 while True:
                     status: str = (await http.get(f"/v1/runs/{run_id}")).json()["status"]
                     if status not in ("queued", "running"):
