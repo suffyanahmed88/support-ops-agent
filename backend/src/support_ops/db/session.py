@@ -1,0 +1,60 @@
+"""Database sessions bound to one organisation.
+
+There is deliberately no way to get a plain session. Every transaction declares whose
+data it works on, and PostgreSQL row-level security filters each statement in it. A
+transaction without an organisation sees no rows, so a mistake fails closed.
+"""
+
+import uuid
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+
+from sqlalchemy import text
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
+
+
+class UnsafeDatabaseRoleError(RuntimeError):
+    """The application is connected with a role that ignores row-level security."""
+
+
+class Database:
+    def __init__(self, url: str, *, pool_size: int = 5, max_overflow: int = 5) -> None:
+        self.engine = create_async_engine(
+            url, pool_size=pool_size, max_overflow=max_overflow, pool_pre_ping=True
+        )
+        self._sessions = async_sessionmaker(self.engine, expire_on_commit=False)
+
+    @asynccontextmanager
+    async def org_session(self, org_id: uuid.UUID) -> AsyncIterator[AsyncSession]:
+        """One transaction that can only see and write rows of ``org_id``."""
+        async with self._sessions() as session, session.begin():
+            await session.execute(
+                text("SELECT set_config('app.org_id', :org_id, true)"), {"org_id": str(org_id)}
+            )
+            yield session
+
+    @asynccontextmanager
+    async def system_session(self) -> AsyncIterator[AsyncSession]:
+        """One transaction with the narrow cross-organisation access the policies allow.
+
+        Only two callers need it: login, which looks a user up by email, and the
+        worker, which picks the next run from the queue.
+        """
+        async with self._sessions() as session, session.begin():
+            await session.execute(text("SELECT set_config('app.system_scope', 'on', true)"))
+            yield session
+
+    async def check_role(self) -> None:
+        """Refuse to run as a role that bypasses row-level security."""
+        async with self.engine.connect() as connection:
+            unsafe = await connection.scalar(
+                text("SELECT rolsuper OR rolbypassrls FROM pg_roles WHERE rolname = current_user")
+            )
+        if unsafe:
+            raise UnsafeDatabaseRoleError(
+                "SUPPORTOPS_DATABASE_URL uses a superuser or BYPASSRLS role, which would disable "
+                "organisation isolation; use the restricted application role"
+            )
+
+    async def dispose(self) -> None:
+        await self.engine.dispose()
