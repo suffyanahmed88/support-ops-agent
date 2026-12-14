@@ -1,15 +1,28 @@
-"""Command line: ``python -m support_ops {api,worker}``."""
+"""Command line: ``python -m support_ops {api,worker,seed}``."""
 
 import argparse
 import asyncio
 
 import uvicorn
 
-from support_ops.config import get_settings
-from support_ops.main import create_app, run_worker
+from support_ops.config import Settings, get_settings
+from support_ops.main import create_app, open_database, run_worker
+from support_ops.seed import DEMO_PASSWORD, SeedRefusedError, seed
 
 MAX_CONNECTIONS = 500
 MAX_WEBSOCKET_MESSAGE_BYTES = 8 * 1024
+
+
+async def run_seed(settings: Settings) -> None:
+    async with open_database(settings) as db:
+        try:
+            created = await seed(db, settings)
+        except SeedRefusedError as error:
+            raise SystemExit(str(error)) from error
+    print("Demo data created." if created else "Demo data already exists.")
+    print(
+        f"Log in as admin, approver, approver2, agent or viewer @lantern.example: {DEMO_PASSWORD}"
+    )
 
 
 def main() -> None:
@@ -19,10 +32,14 @@ def main() -> None:
     api.add_argument("--host", default="127.0.0.1")
     api.add_argument("--port", type=int, default=8100)
     commands.add_parser("worker", help="process runs without serving the API")
+    commands.add_parser("seed", help="create fictional demo data (development only)")
     arguments = parser.parse_args()
 
     if arguments.command == "worker":
         asyncio.run(run_worker(get_settings()))
+        return
+    if arguments.command == "seed":
+        asyncio.run(run_seed(get_settings()))
         return
 
     settings = get_settings()

@@ -61,6 +61,7 @@ from support_ops.services import refunds
 from support_ops.services.audit import Actor, record_audit
 from support_ops.services.events import record_event
 from support_ops.services.policy_rules import load_rules
+from support_ops.text import storable
 
 logger = get_logger(__name__)
 
@@ -199,7 +200,7 @@ class AgentRuntime:
             org_id=run.org_id,
             run_id=run.id,
             position=run.steps_used,
-            text=_storable(response.text),
+            text=storable(response.text),
             input_tokens=response.usage.input_tokens,
             output_tokens=response.usage.output_tokens,
         )
@@ -237,7 +238,7 @@ class AgentRuntime:
                 step_id=step.id,
                 position=(first or 0) + index,
                 tool_name=_tool_name(proposed.name),
-                arguments=_storable(proposed.arguments),
+                arguments=storable(proposed.arguments),
                 status=CallStatus.PROPOSED,
             )
             session.add(call)
@@ -494,7 +495,7 @@ def _tokens_left(run: Run) -> int:
 
 
 def _tool_name(name: str) -> str:
-    return str(_storable(name))[:100]
+    return str(storable(name))[:100]
 
 
 def _finish_call(
@@ -504,16 +505,3 @@ def _finish_call(
     call.result = result
     call.finished_at = func.now()
     record_event(session, run, f"tool.{status.value}", call_id=str(call.id), tool=call.tool_name)
-
-
-def _storable(value: Any) -> Any:
-    """Remove the characters PostgreSQL cannot store from text a model produced."""
-    match value:
-        case str():
-            return value.replace("\x00", "").encode("utf-8", "replace").decode("utf-8")
-        case dict():
-            return {_storable(key): _storable(item) for key, item in value.items()}
-        case list():
-            return [_storable(item) for item in value]
-        case _:
-            return value

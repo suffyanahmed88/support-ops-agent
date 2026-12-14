@@ -13,6 +13,7 @@ from support_ops.api.pagination import Before, Limit, Page, older_than
 from support_ops.db.models import Approval, ApprovalStatus, ToolCall
 from support_ops.errors import NotFoundError
 from support_ops.services.approvals import ApprovalDecision, decide
+from support_ops.text import InputObject, InputText
 
 router = APIRouter(prefix="/v1/approvals", tags=["approvals"])
 
@@ -21,8 +22,8 @@ class DecisionRequest(BaseModel):
     """``edit`` approves the action with different arguments."""
 
     decision: Literal["approve", "edit", "reject"]
-    note: str | None = Field(default=None, max_length=1_000)
-    arguments: dict[str, Any] | None = None
+    note: InputText | None = Field(default=None, max_length=1_000)
+    arguments: InputObject | None = None
 
     @model_validator(mode="after")
     def _arguments_only_when_editing(self) -> Self:

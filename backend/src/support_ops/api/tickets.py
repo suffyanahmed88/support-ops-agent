@@ -13,14 +13,19 @@ from support_ops.api.pagination import Before, Limit, Page, older_than
 from support_ops.db.models import Customer, Ticket, TicketStatus
 from support_ops.errors import NotFoundError
 from support_ops.services.tickets import NewTicket, open_ticket
+from support_ops.text import InputText
 
 router = APIRouter(prefix="/v1/tickets", tags=["tickets"])
 
 
 class TicketRequest(BaseModel):
-    customer_email: str = Field(min_length=3, max_length=254)
-    subject: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=200)]
-    body: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=10_000)]
+    customer_email: InputText = Field(min_length=3, max_length=254)
+    subject: Annotated[
+        InputText, StringConstraints(strip_whitespace=True, min_length=1, max_length=200)
+    ]
+    body: Annotated[
+        InputText, StringConstraints(strip_whitespace=True, min_length=1, max_length=10_000)
+    ]
 
 
 class TicketSummary(BaseModel):

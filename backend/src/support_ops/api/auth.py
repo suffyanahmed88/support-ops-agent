@@ -12,13 +12,14 @@ from support_ops.db.models import Role, User
 from support_ops.errors import AuthenticationError
 from support_ops.logging import get_logger
 from support_ops.services.audit import Actor, record_audit
+from support_ops.text import InputText
 
 logger = get_logger(__name__)
 router = APIRouter(prefix="/v1/auth", tags=["auth"])
 
 
 class LoginRequest(BaseModel):
-    email: str = Field(min_length=3, max_length=254)
+    email: InputText = Field(min_length=3, max_length=254)
     password: SecretStr = Field(min_length=1, max_length=200)
 
 

@@ -110,3 +110,14 @@ async def test_ticket_intake_is_rate_limited_per_organisation(
 
     assert blocked.status_code == 429
     assert other.status_code == 201
+
+
+@pytest.mark.parametrize("field", ["customer_email", "subject", "body"])
+async def test_characters_that_cannot_be_stored_are_refused(
+    client: httpx.AsyncClient, acme: Tenant, field: str
+) -> None:
+    ticket = NEW_TICKET | {field: "a\x00b"}
+
+    response = await client.post("/v1/tickets", json=ticket, headers=acme.headers(Role.AGENT))
+
+    assert (response.status_code, response.json()["code"]) == (422, "invalid_request")
