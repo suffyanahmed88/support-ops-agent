@@ -8,6 +8,9 @@ import uvicorn
 from support_ops.config import get_settings
 from support_ops.main import create_app, run_worker
 
+MAX_CONNECTIONS = 500
+MAX_WEBSOCKET_MESSAGE_BYTES = 8 * 1024
+
 
 def main() -> None:
     parser = argparse.ArgumentParser(prog="support_ops")
@@ -22,9 +25,18 @@ def main() -> None:
         asyncio.run(run_worker(get_settings()))
         return
 
-    # Our middleware writes the access log, with request identifiers.
+    settings = get_settings()
     uvicorn.run(
-        create_app(), host=arguments.host, port=arguments.port, log_config=None, access_log=False
+        create_app(settings),
+        host=arguments.host,
+        port=arguments.port,
+        # Our middleware writes the access log, with request identifiers.
+        log_config=None,
+        access_log=False,
+        limit_concurrency=MAX_CONNECTIONS,
+        timeout_graceful_shutdown=int(settings.shutdown_grace_seconds),
+        # Clients only ever send one short message.
+        ws_max_size=MAX_WEBSOCKET_MESSAGE_BYTES,
     )
 
 

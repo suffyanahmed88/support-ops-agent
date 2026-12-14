@@ -1,5 +1,6 @@
 """Request dependencies: application state, the caller, and their database session."""
 
+import asyncio
 from collections.abc import AsyncIterator, Awaitable, Callable
 from dataclasses import dataclass
 from typing import Annotated
@@ -17,6 +18,7 @@ from support_ops.db.models import Role
 from support_ops.db.session import Database
 from support_ops.errors import AuthenticationError, PermissionDeniedError
 from support_ops.rate_limit import RateLimiter
+from support_ops.services.notifications import Notifier
 
 
 @dataclass(frozen=True)
@@ -32,6 +34,8 @@ class AppState:
     run_starts: RateLimiter
     provider_name: str
     tools: ToolRegistry
+    notifier: Notifier
+    streams: asyncio.Semaphore
 
 
 def get_state(connection: HTTPConnection) -> AppState:

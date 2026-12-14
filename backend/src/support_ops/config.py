@@ -61,6 +61,8 @@ class Settings(BaseSettings):
     # Event stream
     stream_auth_timeout_seconds: float = Field(default=5.0, gt=0)
     stream_poll_seconds: float = Field(default=5.0, gt=0)
+    stream_send_timeout_seconds: float = Field(default=10.0, gt=0)
+    max_streams: int = Field(default=100, ge=1)
 
     @model_validator(mode="after")
     def _require_real_secret(self) -> Self:

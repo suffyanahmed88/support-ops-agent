@@ -11,7 +11,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from support_ops.agent.runtime import AgentRuntime
 from support_ops.agent.tools import default_tools
 from support_ops.agent.worker import Worker
-from support_ops.api import approvals, audit, auth, health, policy, runs, tickets
+from support_ops.api import approvals, audit, auth, health, policy, runs, stream, tickets
 from support_ops.api.deps import AppState
 from support_ops.api.middleware import RequestContextMiddleware
 from support_ops.api.problems import install_error_handlers
@@ -24,6 +24,7 @@ from support_ops.logging import configure_logging
 from support_ops.payments.gateway import PaymentGateway
 from support_ops.payments.sandbox import SandboxGateway
 from support_ops.rate_limit import RateLimiter
+from support_ops.services.notifications import Notifier
 
 
 @asynccontextmanager
@@ -72,7 +73,8 @@ def create_app(
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
-        async with open_database(settings) as db:
+        notifier = Notifier(settings.database_url)
+        async with open_database(settings) as db, notifier.listening():
             app.state.support_ops = AppState(
                 settings=settings,
                 db=db,
@@ -83,11 +85,14 @@ def create_app(
                 run_starts=RateLimiter(settings.runs_per_minute),
                 provider_name=model.name,
                 tools=default_tools(),
+                notifier=notifier,
+                streams=asyncio.Semaphore(settings.max_streams),
             )
             if not settings.embedded_worker:
                 yield
                 return
             worker = build_worker(db, settings, model, SandboxGateway(db))
+            notifier.on_queued(worker.wake)
             async with running_worker(worker, settings.shutdown_grace_seconds):
                 yield
 
@@ -113,7 +118,7 @@ def create_app(
         security_headers=not development,
     )
     install_error_handlers(app)
-    for module in (health, auth, tickets, runs, approvals, policy, audit):
+    for module in (health, auth, tickets, runs, stream, approvals, policy, audit):
         app.include_router(module.router)
     return app
 
@@ -126,7 +131,9 @@ async def run_worker(settings: Settings) -> None:
     for signal_number in (signal.SIGINT, signal.SIGTERM):
         # signal.signal also works on Windows, where loop.add_signal_handler does not.
         signal.signal(signal_number, lambda *_: loop.call_soon_threadsafe(stopped.set))
-    async with open_database(settings) as db:
+    notifier = Notifier(settings.database_url)
+    async with open_database(settings) as db, notifier.listening():
         worker = build_worker(db, settings, demo_provider(), SandboxGateway(db))
+        notifier.on_queued(worker.wake)
         async with running_worker(worker, settings.shutdown_grace_seconds):
             await stopped.wait()
