@@ -15,6 +15,8 @@ os.environ |= {
     "SUPPORTOPS_ENVIRONMENT": "development",
     "SUPPORTOPS_DATABASE_URL": APP_URL,
     "SUPPORTOPS_MODEL_PROVIDER": "scripted",
+    # One test after another creates tickets faster than people do.
+    "SUPPORTOPS_TICKETS_PER_MINUTE": "1000",
     "SUPPORTOPS_CORS_ORIGINS": '["http://127.0.0.1:8101"]',
 }
 

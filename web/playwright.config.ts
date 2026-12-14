@@ -23,6 +23,10 @@ export default defineConfig({
       dependencies: ["sign in"],
       use: { ...devices["Desktop Chrome"] },
     },
+    // npm run screenshots
+    ...(process.env.SCREENSHOTS
+      ? [{ name: "screenshots", testMatch: "screenshots.ts", use: devices["Desktop Chrome"] }]
+      : []),
   ],
   webServer: [
     {

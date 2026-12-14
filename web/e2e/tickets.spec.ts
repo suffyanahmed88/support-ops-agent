@@ -7,14 +7,14 @@ test.use({ storageState: signedInAs("viewer") });
 
 test("the queue is filtered by status", async ({ page }) => {
   await page.goto("/tickets");
-  await expect(page.getByRole("link", { name: "Mug arrived broken" })).toBeVisible();
+  await expect(page.locator(".rows .badge", { hasText: "Open" }).first()).toBeVisible();
   await page.getByRole("link", { name: "Needs a person" }).click();
   await expect(page).toHaveURL("/tickets?status=needs_human");
   await expect(page.getByRole("link", { name: "Needs a person" })).toHaveAttribute(
     "aria-current",
     "true",
   );
-  await expect(page.getByRole("link", { name: "Mug arrived broken" })).toHaveCount(0);
+  await expect(page.locator(".rows .badge", { hasNotText: "Needs a person" })).toHaveCount(0);
   await expectAccessible(page);
 });
 
@@ -59,6 +59,8 @@ test("a ticket that does not exist, or is not ours, is not found", async ({ page
 test("the queue works with the keyboard and on a small screen", async ({ page }) => {
   await page.setViewportSize({ width: 320, height: 640 });
   await page.goto("/tickets");
+  // Before this the list is still being streamed in, and the focus would go with it.
+  await expect(page.getByRole("link", { name: "All", exact: true })).toBeVisible();
   await page.keyboard.press("Tab");
   await expect(page.getByRole("link", { name: "Skip to content" })).toBeFocused();
   await page.keyboard.press("Enter");

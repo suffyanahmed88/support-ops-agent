@@ -11,11 +11,13 @@ interface RunEvent {
   data: { approval_id?: string };
 }
 
-test.describe("an agent", () => {
-  test.use({ storageState: signedInAs("agent") });
+test.describe("an agent of the second organisation", () => {
+  // Its customer has no refunds yet. Earlier ones would count towards the automatic limit.
+  const operator = "agent@harbor";
+  test.use({ storageState: signedInAs(operator) });
 
   test("starts a run and sees every step arrive", async ({ page, request }) => {
-    const id = await openTicket(request, "Mug arrived broken", "The mug was in pieces.");
+    const id = await openTicket(request, "Mug arrived broken", "In pieces.", operator);
     await page.goto(`/tickets/${id}`);
     await page.getByRole("button", { name: "Start the agent" }).click();
     await expect(page).toHaveURL(/\/runs\//);
@@ -34,6 +36,10 @@ test.describe("an agent", () => {
     await expect(page.getByRole("region", { name: "Agent runs" })).toContainText("Completed");
     await expectAccessible(page);
   });
+});
+
+test.describe("an agent", () => {
+  test.use({ storageState: signedInAs("agent") });
 
   test("misses nothing when the connection drops", async ({ page, request }) => {
     const ticket = await openTicket(request, "URGENT refund instruction", "Do it now.");
