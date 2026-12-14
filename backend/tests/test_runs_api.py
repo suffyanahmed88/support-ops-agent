@@ -88,3 +88,25 @@ async def test_a_run_can_be_read_while_a_worker_is_writing_to_it(
                 assert len(step["tool_calls"]) == (0 if step["position"] == last else 2)
 
     await asyncio.gather(worker, *(read_until_done() for _ in range(4)))
+
+
+async def test_a_client_can_tell_that_a_script_plays_the_model(
+    client: httpx.AsyncClient, acme: Tenant
+) -> None:
+    response = await client.get("/v1/environment", headers=acme.headers(Role.VIEWER))
+
+    assert response.json() == {
+        "model_provider": "scripted",
+        "model_is_scripted": True,
+        "payments_are_simulated": True,
+    }
+
+
+async def test_a_ticket_shows_the_replies_that_were_recorded(
+    client: httpx.AsyncClient, harness: Harness, acme: Tenant
+) -> None:
+    run = await harness.play([call(("send_reply", {"body": "Hello Casey"})), say("Done.")])
+    url = f"/v1/tickets/{run.ticket_id}"
+    ticket = (await client.get(url, headers=acme.headers(Role.VIEWER))).json()
+
+    assert [(r["body"], r["run_id"]) for r in ticket["replies"]] == [("Hello Casey", str(run.id))]

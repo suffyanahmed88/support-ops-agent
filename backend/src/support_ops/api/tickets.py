@@ -5,12 +5,13 @@ from datetime import datetime
 from typing import Annotated
 
 from fastapi import APIRouter, Header, Response
-from pydantic import BaseModel, Field, StringConstraints
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from support_ops.api.deps import Agent, SessionDep, StateDep, Viewer
 from support_ops.api.pagination import Before, Limit, Page, older_than
-from support_ops.db.models import Customer, Ticket, TicketStatus
+from support_ops.db.models import Customer, Ticket, TicketReply, TicketStatus
 from support_ops.errors import NotFoundError
 from support_ops.services.tickets import NewTicket, open_ticket
 from support_ops.text import InputText
@@ -36,11 +37,22 @@ class TicketSummary(BaseModel):
     created_at: datetime
 
 
+class ReplyResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: uuid.UUID
+    run_id: uuid.UUID
+    body: str
+    created_at: datetime
+
+
 class TicketDetail(TicketSummary):
     customer_email: str
     body: str
     assigned_team: str | None
     escalation_summary: str | None
+    # Recorded, oldest first. Delivering them to the customer is not implemented.
+    replies: list[ReplyResponse]
 
 
 def _summary(ticket: Ticket, customer: Customer) -> TicketSummary:
@@ -53,13 +65,19 @@ def _summary(ticket: Ticket, customer: Customer) -> TicketSummary:
     )
 
 
-def _detail(ticket: Ticket, customer: Customer) -> TicketDetail:
+async def _detail(session: AsyncSession, ticket: Ticket, customer: Customer) -> TicketDetail:
+    replies = await session.scalars(
+        select(TicketReply)
+        .where(TicketReply.ticket_id == ticket.id)
+        .order_by(TicketReply.created_at, TicketReply.id)
+    )
     return TicketDetail(
         **_summary(ticket, customer).model_dump(),
         customer_email=customer.email,
         body=ticket.body,
         assigned_team=ticket.assigned_team,
         escalation_summary=ticket.escalation_summary,
+        replies=[ReplyResponse.model_validate(reply) for reply in replies],
     )
 
 
@@ -79,7 +97,7 @@ async def create_ticket(
     )
     if not created:
         response.status_code = 200
-    return _detail(ticket, customer)
+    return await _detail(session, ticket, customer)
 
 
 @router.get("")
@@ -115,4 +133,4 @@ async def get_ticket(ticket_id: uuid.UUID, _: Viewer, session: SessionDep) -> Ti
     row = (await session.execute(query)).one_or_none()
     if row is None:
         raise NotFoundError("There is no such ticket.")
-    return _detail(row.Ticket, row.Customer)
+    return await _detail(session, row.Ticket, row.Customer)

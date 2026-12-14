@@ -11,7 +11,17 @@ from fastapi.middleware.cors import CORSMiddleware
 from support_ops.agent.runtime import AgentRuntime
 from support_ops.agent.tools import default_tools
 from support_ops.agent.worker import Worker
-from support_ops.api import approvals, audit, auth, health, policy, runs, stream, tickets
+from support_ops.api import (
+    approvals,
+    audit,
+    auth,
+    environment,
+    health,
+    policy,
+    runs,
+    stream,
+    tickets,
+)
 from support_ops.api.deps import AppState
 from support_ops.api.middleware import RequestContextMiddleware
 from support_ops.api.problems import install_error_handlers
@@ -127,7 +137,7 @@ def create_app(
         security_headers=not development,
     )
     install_error_handlers(app)
-    for module in (health, auth, tickets, runs, stream, approvals, policy, audit):
+    for module in (health, auth, environment, tickets, runs, stream, approvals, policy, audit):
         app.include_router(module.router)
     return app
 

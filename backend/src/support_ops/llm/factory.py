@@ -9,6 +9,7 @@ from support_ops.llm.base import ModelProvider
 from support_ops.llm.demo import demo_provider
 from support_ops.llm.pricing import ANTHROPIC_PRICES
 
+SCRIPTED = "scripted"
 DEFAULT_ANTHROPIC_MODEL = "claude-opus-5-5"
 
 
@@ -20,7 +21,7 @@ def provider_name(settings: Settings) -> str:
     """What ``build_provider(settings).name`` will be, without needing a key."""
     match settings.model_provider:
         case "scripted":
-            return "scripted"
+            return SCRIPTED
         case "anthropic":
             return f"anthropic/{settings.model_name or DEFAULT_ANTHROPIC_MODEL}"
         case "openai_compatible":

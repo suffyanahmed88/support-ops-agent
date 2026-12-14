@@ -206,6 +206,41 @@ async def test_the_model_is_told_about_an_edited_reply(
     assert json.loads(told.content)["changed_by_a_person"] == {"body": "See https://help.example"}
 
 
+async def test_an_approver_sees_the_facts_and_not_only_what_the_model_wrote(
+    held: Held, acme: Tenant
+) -> None:
+    url = f"/v1/approvals/{held.approval_id}"
+    headers = acme.headers(Role.VIEWER)
+    shown = (await held.client.get(url, headers=headers)).json()
+
+    assert shown["policy_rule"] == "refund.over_auto_limit"
+    assert (shown["customer_name"], shown["customer_email"]) == ("Casey", "casey@customer.example")
+    assert (shown["ticket_subject"], shown["currency"]) == ("Help", "USD")
+    assert (shown["order"]["number"], shown["order"]["total_cents"]) == ("acme-1", 5_000)
+    assert shown["order"]["refunded_cents"] == 0
+    assert shown["decided_by_name"] is None
+
+    decided = (await held.decide("approve")).json()
+    await held.resume()
+    shown = (await held.client.get(url, headers=headers)).json()
+
+    assert decided["decided_by_name"] == shown["decided_by_name"] == "approver"
+    assert shown["order"]["refunded_cents"] == 3_000
+    for run_id, count in ((held.run_id, 1), (uuid.uuid4(), 0)):
+        page = await held.client.get(f"/v1/approvals?run_id={run_id}", headers=headers)
+        assert len(page.json()["items"]) == count
+
+
+async def test_a_held_reply_has_no_order(
+    client: httpx.AsyncClient, harness: Harness, acme: Tenant
+) -> None:
+    await harness.play([call(("send_reply", {"body": "See https://evil.example"}))])
+    page = (await client.get("/v1/approvals", headers=acme.headers(Role.VIEWER))).json()
+
+    [shown] = page["items"]
+    assert (shown["policy_rule"], shown["order"]) == ("reply.unknown_link", None)
+
+
 async def test_the_audit_log_shows_who_approved_what(
     held: Held, acme: Tenant, globex: Tenant
 ) -> None:
@@ -218,6 +253,7 @@ async def test_the_audit_log_shows_who_approved_what(
 
     assert entries[0]["action"] == "approval.approved"
     assert entries[0]["actor_id"] == str(acme.users[Role.APPROVER].id)
+    assert [entries[0]["actor_name"], entries[1]["actor_name"]] == ["approver", None]
     assert entries[0]["details"]["final_arguments"] == ARGUMENTS
     assert foreign == []
     assert forbidden.status_code == 403
