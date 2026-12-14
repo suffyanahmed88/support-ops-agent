@@ -1,3 +1,6 @@
+import re
+from pathlib import Path
+
 import pytest
 from pydantic import ValidationError
 
@@ -39,3 +42,11 @@ def test_short_secret_is_refused() -> None:
 def test_lease_must_outlive_the_slowest_call() -> None:
     with pytest.raises(ValidationError, match="lease_seconds"):
         make(environment="development", lease_seconds=30, model_timeout_seconds=30)
+
+
+def test_the_example_file_lists_every_setting() -> None:
+    example = (Path(__file__).parent.parent / ".env.example").read_text(encoding="utf-8")
+    documented = set(re.findall(r"^(?:# )?SUPPORTOPS_(\w+)=", example, re.MULTILINE))
+
+    expected = {name.upper() for name in Settings.model_fields} | {"MIGRATION_DATABASE_URL"}
+    assert documented == expected

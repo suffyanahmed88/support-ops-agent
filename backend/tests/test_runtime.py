@@ -15,6 +15,7 @@ from support_ops.db.models import (
 )
 from support_ops.llm.base import (
     FinishReason,
+    ModelRejectedError,
     ModelRequest,
     ModelResponse,
     ModelUnavailableError,
@@ -319,3 +320,17 @@ async def test_stopping_a_worker_hands_its_run_back(harness: Harness) -> None:
 
     run = await harness.run(run_id)
     assert (run.status, run.steps_used, run.recoveries) == (RunStatus.QUEUED, 1, 0)
+
+
+async def test_a_request_the_provider_refuses_is_not_retried(harness: Harness) -> None:
+    class RefusingProvider(RecordingProvider):
+        async def generate(self, request: ModelRequest) -> ModelResponse:
+            self.requests.append(request)
+            raise ModelRejectedError("unsupported")
+
+    run_id = await harness.start()
+    provider = RefusingProvider([])
+    await harness.worker(provider).run_until_idle()
+
+    assert (await harness.run(run_id)).stop_reason == "model_rejected_request"
+    assert len(provider.requests) == 1
