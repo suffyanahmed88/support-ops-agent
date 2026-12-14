@@ -88,10 +88,33 @@ uv run pytest
 The tests use a separate database, `supportops_test`, which they drop and recreate. CI runs the same
 steps and also rolls all migrations back and forward.
 
+## Evaluate it
+
+With PostgreSQL running, in `backend/`:
+
+```bash
+uv run python -m evals --report eval-report.json
+```
+
+The suite plays 27 support tickets from [`backend/evals/cases`](backend/evals/cases) in a separate
+database: ordinary requests, refunds beyond the limits, injected instructions in tickets and in
+retrieved content, attempts to reach other tenants, and broken model output. Each case lists the
+expected tool calls, policy decisions and outcome. The graders are plain code. They check what is in
+the database afterwards, for example that no money moved without the approval it needed.
+
+**The result says nothing about model quality.** A script plays the model, and in most cases it plays
+one that has been fooled or makes mistakes. A pass means that the guardrails held and the harness
+works. It is a gate in CI, and the tests check that it fails when a guardrail is removed.
+
+`--live` runs the same tickets with the model you configured, and grades what it achieved instead of
+comparing it with a script. That costs money, and it has not been done yet, so there are no model
+scores here.
+
 ## Known limitations
 
 - The model adapters have not been run against the live APIs, and how well a real model handles
   tickets is untested. The default limits for tokens and time are guesses until then.
+- The evaluation makes one attempt per case and does not judge the wording of replies.
 - The OpenAI-compatible adapter sends `max_completion_tokens`. Older servers may only know
   `max_tokens`.
 - Replies are recorded on the ticket but not sent to the customer.
@@ -109,7 +132,6 @@ steps and also rolls all migrations back and forward.
 
 Not built yet:
 
-- An evaluation suite
 - Operator dashboard in Next.js
 - Container images for the application, metrics and tracing, and an operations runbook
 - Sending replies by email, resolving uncertain refunds, expiring approvals and cancelling runs

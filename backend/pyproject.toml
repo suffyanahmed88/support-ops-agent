@@ -49,12 +49,14 @@ select = [
 "src/support_ops/db/migrations/versions/*" = ["E501"]
 "tests/**" = ["S101", "S105", "S106", "S107"]
 "scripts/**" = ["S105"]
+"devtools/**" = ["S603"]
+"evals/**" = ["S105", "S106"]
 
 [tool.mypy]
 python_version = "3.12"
 strict = true
 plugins = ["pydantic.mypy"]
-files = ["src", "tests", "scripts"]
+files = ["src", "tests", "scripts", "evals", "devtools"]
 
 [[tool.mypy.overrides]]
 module = ["asyncpg.*"]

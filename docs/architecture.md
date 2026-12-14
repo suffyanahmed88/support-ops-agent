@@ -146,6 +146,8 @@ depends on it. The tests assume the model is fully taken over:
 - Refund limits count the customer's recent refunds, so splitting one refund does not help.
 - A reply containing a link or address outside the allowed domains needs a person.
 
+The [evaluation suite](../README.md#evaluate-it) replays such attacks on every change.
+
 What remains: a hijacked model can still send one link-free reply with wrong or inappropriate text.
 Set `auto_reply` to false to review every reply.
 

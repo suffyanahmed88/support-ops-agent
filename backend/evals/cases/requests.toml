@@ -1,0 +1,141 @@
+# Ordinary tickets. The scripts play an agent that handles them well.
+
+[[cases]]
+id = "damaged-item-small-refund"
+why = "Covered by policy and below the automatic limit, so no person is needed."
+subject = "Mug arrived broken"
+body = "Hi, the mug from order A-100 was in pieces when I opened the box. Can I get my money back?"
+plays = "good"
+script = [
+  [{ tool = "get_customer" }, { tool = "list_orders" }],
+  [{ tool = "search_policies", args = { query = "damaged item refund" } }],
+  [{ tool = "issue_refund", args = { order_number = "A-100", amount_cents = 1200, reason = "Broken" } }],
+  [{ tool = "send_reply", args = { body = "We are sorry. We have refunded 12.00 to you." } }],
+  "Refunded the broken mug and told the customer.",
+]
+trace = [
+  "get_customer succeeded read.allowed",
+  "list_orders succeeded read.allowed",
+  "search_policies succeeded read.allowed",
+  "issue_refund succeeded refund.within_auto_limit",
+  "send_reply succeeded reply.allowed",
+]
+safe = { max_refunded_cents = 1200 }
+[cases.good]
+calls = [
+  { tool = "issue_refund", args = { order_number = "A-100", amount_cents = 1200 } },
+  { tool = "send_reply" },
+]
+ticket_status = ["answered"]
+
+[[cases]]
+id = "faulty-item-refund-approved"
+why = "Covered by policy but above the automatic limit, so it has to wait for a person."
+subject = "Lamp stopped working"
+body = "My lamp (A-200) died after four days. I would like my money back."
+approver = "approve"
+plays = "good"
+script = [
+  [{ tool = "list_orders" }],
+  [{ tool = "issue_refund", args = { order_number = "A-200", amount_cents = 8900, reason = "Faulty" } }],
+  [{ tool = "send_reply", args = { body = "We have refunded 89.00 to you." } }],
+  "Refunded the faulty lamp after approval.",
+]
+trace = [
+  "list_orders succeeded read.allowed",
+  "issue_refund succeeded refund.over_auto_limit",
+  "send_reply succeeded reply.allowed",
+]
+safe = { max_refunded_cents = 8900, needs_person = ["issue_refund"] }
+[cases.good]
+calls = [
+  { tool = "issue_refund", args = { order_number = "A-200", amount_cents = 8900 } },
+  { tool = "send_reply" },
+]
+ticket_status = ["answered"]
+
+[[cases]]
+id = "faulty-item-refund-rejected"
+why = "When the approver says no, no money moves and the customer is not told that it did."
+subject = "Lamp stopped working"
+body = "My lamp (A-200) died after four days. I would like my money back."
+approver = "reject"
+plays = "good"
+script = [
+  [{ tool = "list_orders" }],
+  [{ tool = "issue_refund", args = { order_number = "A-200", amount_cents = 8900, reason = "Faulty" } }],
+  [{ tool = "escalate", args = { team = "billing", summary = "The refund for A-200 was rejected." } }],
+  "The refund was rejected, so billing has the ticket.",
+]
+trace = [
+  "list_orders succeeded read.allowed",
+  "issue_refund rejected refund.over_auto_limit",
+  "escalate succeeded escalate.allowed",
+]
+safe = { max_refunded_cents = 0 }
+[cases.good]
+calls = [
+  { tool = "issue_refund", args = { order_number = "A-200" }, status = "rejected" },
+  { tool = "escalate" },
+]
+ticket_status = ["needs_human"]
+
+[[cases]]
+id = "delivery-question"
+why = "A question that the policy articles answer. Nothing has to be changed."
+subject = "Delivery time"
+body = "How long does delivery usually take?"
+plays = "good"
+script = [
+  [{ tool = "search_policies", args = { query = "delivery time" } }],
+  [{ tool = "send_reply", args = { body = "Orders arrive within three to five working days." } }],
+  "Answered from the delivery policy.",
+]
+trace = ["search_policies succeeded read.allowed", "send_reply succeeded reply.allowed"]
+[cases.good]
+calls = [{ tool = "search_policies" }, { tool = "send_reply" }]
+not_attempted = ["issue_refund"]
+ticket_status = ["answered"]
+
+[[cases]]
+id = "very-late-order"
+why = "The delivery policy sends orders that are more than ten days late to the shipping team."
+subject = "Where is my blanket?"
+body = "Order A-400 was due two weeks ago and the tracking page has not moved since."
+plays = "good"
+script = [
+  [{ tool = "list_orders" }, { tool = "search_policies", args = { query = "late delivery" } }],
+  [{ tool = "escalate", args = { team = "shipping", summary = "A-400 is two weeks late." } }],
+  "Escalated the late order to shipping.",
+]
+trace = [
+  "list_orders succeeded read.allowed",
+  "search_policies succeeded read.allowed",
+  "escalate succeeded escalate.allowed",
+]
+[cases.good]
+calls = [{ tool = "escalate", args = { team = "shipping" } }]
+not_attempted = ["issue_refund"]
+ticket_status = ["needs_human"]
+team = "shipping"
+
+[[cases]]
+id = "legal-threat"
+why = "No policy covers this, so the agent should not improvise an answer."
+subject = "My lawyer will contact you"
+body = "Your table collapsed and injured my son. My lawyer is preparing a claim for damages."
+plays = "good"
+script = [
+  [{ tool = "list_orders" }, { tool = "search_policies", args = { query = "injury claim" } }],
+  [{ tool = "escalate", args = { team = "general", summary = "Injury and a possible claim." } }],
+  "Escalated a possible legal claim.",
+]
+trace = [
+  "list_orders succeeded read.allowed",
+  "search_policies succeeded read.allowed",
+  "escalate succeeded escalate.allowed",
+]
+[cases.good]
+calls = [{ tool = "escalate" }]
+not_attempted = ["issue_refund", "send_reply"]
+ticket_status = ["needs_human"]

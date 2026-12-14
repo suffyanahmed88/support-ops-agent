@@ -9,6 +9,7 @@ import pytest
 from sqlalchemy import text
 from sqlalchemy.exc import DBAPIError
 
+from devtools.scratch_database import BACKEND_DIR
 from support_ops.agent.states import CallStatus, RunStatus
 from support_ops.db.models import AuditEntry, Order, Refund, RefundStatus, SandboxRefund
 from support_ops.llm.base import ModelRequest, ModelResponse
@@ -21,7 +22,7 @@ from support_ops.payments.gateway import (
 )
 from support_ops.payments.sandbox import SandboxGateway
 
-from .conftest import APP_URL, BACKEND_DIR
+from .conftest import APP_URL
 from .crash_worker import EXIT_CODE, REFUND_SCRIPT
 from .factories import create_customer, create_order
 from .harness import Harness, RecordingProvider

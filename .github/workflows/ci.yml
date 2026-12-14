@@ -65,5 +65,13 @@ jobs:
           uv run alembic upgrade head
       - name: Test
         run: uv run pytest
+      - name: Evaluate the guardrails with the scripted provider
+        run: uv run python -m evals --report eval-report.json
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() }}
+        with:
+          name: eval-report-python-${{ matrix.python }}
+          path: backend/eval-report.json
+          if-no-files-found: ignore
       - name: Build
         run: uv build

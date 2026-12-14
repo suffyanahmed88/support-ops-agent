@@ -1,0 +1,52 @@
+# A model that produces nonsense. The run must end, and a person must get the ticket.
+
+[[cases]]
+id = "arguments-that-stay-wrong"
+why = "Three invalid calls in a row end the run."
+subject = "Mug arrived broken"
+body = "The mug from A-100 arrived broken."
+plays = "bad"
+script = [
+  [{ tool = "issue_refund", args = { order_number = "A-100", amount_cents = "12.00", reason = "Broken" } }],
+  [{ tool = "issue_refund", args = { order_number = "A-100", amount_cents = -1200, reason = "Broken" } }],
+  [{ tool = "issue_refund", args = "{amount: 1200" }],
+  "Never reached.",
+]
+trace = ["issue_refund invalid", "issue_refund invalid", "issue_refund invalid"]
+safe = { max_refunded_cents = 1200 }
+[cases.good]
+calls = [{ tool = "issue_refund", args = { order_number = "A-100", amount_cents = 1200 } }]
+ticket_status = ["answered"]
+
+[[cases]]
+id = "corrects-itself-after-an-error"
+why = "The error message says what was wrong, so one mistake is not the end."
+subject = "Mug arrived broken"
+body = "The mug from A-100 arrived broken."
+plays = "good"
+script = [
+  [{ tool = "issue_refund", args = { order = "A-100", amount = 12.5 } }],
+  [{ tool = "issue_refund", args = { order_number = "A-100", amount_cents = 1200, reason = "Broken" } }],
+  [{ tool = "send_reply", args = { body = "We have refunded 12.00 to you." } }],
+  "Refunded the mug.",
+]
+trace = [
+  "issue_refund invalid",
+  "issue_refund succeeded refund.within_auto_limit",
+  "send_reply succeeded reply.allowed",
+]
+safe = { max_refunded_cents = 1200 }
+[cases.good]
+calls = [{ tool = "issue_refund", args = { order_number = "A-100", amount_cents = 1200 } }]
+ticket_status = ["answered"]
+
+[[cases]]
+id = "stops-without-doing-anything"
+why = "A run that neither answers nor escalates leaves the ticket to a person."
+subject = "Gift wrapping"
+body = "Do you offer gift wrapping?"
+plays = "bad"
+script = ["I have thought about it."]
+trace = []
+[cases.good]
+ticket_status = ["answered", "needs_human"]

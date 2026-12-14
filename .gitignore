@@ -10,6 +10,7 @@ build/
 .ruff_cache/
 .coverage
 htmlcov/
+eval-report.json
 
 # Local configuration (never commit real settings)
 .env
