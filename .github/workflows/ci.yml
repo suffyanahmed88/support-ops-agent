@@ -16,6 +16,10 @@ jobs:
   backend:
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.12", "3.14"]
     defaults:
       run:
         working-directory: backend
@@ -34,6 +38,7 @@ jobs:
           --health-timeout 3s
           --health-retries 20
     env:
+      UV_PYTHON: ${{ matrix.python }}
       SUPPORTOPS_MIGRATION_DATABASE_URL: postgresql+asyncpg://supportops:supportops-dev@127.0.0.1:55433/supportops
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
