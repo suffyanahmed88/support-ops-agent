@@ -104,6 +104,15 @@ main.solo {
   top: 0.5rem;
 }
 
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
 /* Header */
 
 .masthead {
@@ -328,7 +337,8 @@ textarea {
   overflow-wrap: anywhere;
 }
 
-.rows .main > * {
+.rows .main > a,
+.rows .main > span {
   display: block;
 }
 

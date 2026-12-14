@@ -8,12 +8,14 @@ const links = [
   { href: "/approvals", label: "Approvals" },
 ];
 
-export function Navigation() {
+const AUDIT = { href: "/audit", label: "Audit history" };
+
+export function Navigation({ showAudit }: { showAudit: boolean }) {
   const pathname = usePathname();
   return (
     <nav aria-label="Main">
       <ul>
-        {links.map(({ href, label }) => (
+        {(showAudit ? [...links, AUDIT] : links).map(({ href, label }) => (
           <li key={href}>
             <Link
               href={href}

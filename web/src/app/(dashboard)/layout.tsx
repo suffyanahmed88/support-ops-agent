@@ -1,5 +1,5 @@
 import { signOut } from "@/app/login/actions";
-import { currentEnvironment, currentOperator } from "@/lib/session";
+import { currentEnvironment, currentOperator, hasRole } from "@/lib/session";
 
 import { EnvironmentNotice } from "./environment-notice";
 import { Navigation } from "./navigation";
@@ -15,7 +15,7 @@ export default async function DashboardLayout({ children }: LayoutProps<"/">) {
       <header className="masthead">
         <div className="masthead-inner">
           <p className="brand">Support operations</p>
-          <Navigation />
+          <Navigation showAudit={hasRole(operator, "approver")} />
           <div className="who">
             <span>
               {operator.display_name} <span className="role">{operator.role}</span>

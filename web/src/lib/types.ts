@@ -19,4 +19,5 @@ export type CallStatus = Schemas["CallStatus"];
 export type Approval = Schemas["ApprovalResponse"];
 export type ApprovalPage = Schemas["Page_ApprovalResponse_"];
 export type ApprovalStatus = Schemas["ApprovalStatus"];
+export type AuditEntry = Schemas["AuditResponse"];
 export type TicketStatus = Schemas["TicketStatus"];
