@@ -6,7 +6,7 @@ import { Time } from "@/components/time";
 import { UntrustedText } from "@/components/untrusted";
 import { streamUrl } from "@/lib/config";
 import { RUN_STATUS, words } from "@/lib/labels";
-import { cost, provenance } from "@/lib/provenance";
+import { cost, count, provenance } from "@/lib/provenance";
 import { read } from "@/lib/session";
 import type { ApprovalPage, RunDetail, RunEvent } from "@/lib/types";
 import { visibleText } from "@/lib/visible-text";
@@ -62,7 +62,7 @@ export default async function RunPage({ params }: PageProps<"/runs/[id]">) {
           {run.steps_used} of {run.max_steps} steps
         </span>
         <span>
-          {run.input_tokens + run.output_tokens} of {run.max_tokens} tokens
+          {count(run.input_tokens + run.output_tokens)} of {count(run.max_tokens)} tokens
         </span>
         <span>{cost(run.cost_usd)}</span>
       </p>

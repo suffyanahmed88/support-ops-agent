@@ -59,6 +59,10 @@ h3 {
   font-size: 1rem;
 }
 
+.values + h3 {
+  margin-top: 1rem;
+}
+
 p {
   margin: 0 0 0.75rem;
 }

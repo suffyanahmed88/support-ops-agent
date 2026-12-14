@@ -6,7 +6,7 @@ const describe = (type: string, data: Record<string, unknown> = {}) =>
   describeEvent({ seq: 1, type, data, created_at: "2026-01-01T00:00:00Z" });
 
 it("puts events into words", () => {
-  expect(describe("model.responded", { step: 2, tools: ["issue_refund"] })).toBe(
+  expect(describe("model.responded", { step: 1, tools: ["issue_refund"] })).toBe(
     "Step 2 proposed issue_refund",
   );
   expect(

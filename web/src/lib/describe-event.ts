@@ -26,7 +26,8 @@ export function describeEvent({ type, data }: RunEvent): string {
       return `Run failed: ${words(text("reason"))}`;
     case "model.responded": {
       const tools = Array.isArray(data.tools) ? data.tools.map(String).map(visibleText) : [];
-      return `Step ${Number(data.step)} proposed ${tools.join(", ") || "no action"}`;
+      // The API counts from 0, people do not.
+      return `Step ${Number(data.step) + 1} proposed ${tools.join(", ") || "no action"}`;
     }
     case "policy.decided":
       return `Policy for ${tool}: ${policyOutcome(text("outcome"))} (${text("rule")})`;

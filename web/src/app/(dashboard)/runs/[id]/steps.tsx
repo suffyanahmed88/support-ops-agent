@@ -2,7 +2,7 @@ import { Badge } from "@/components/badge";
 import { UntrustedText } from "@/components/untrusted";
 import { Values } from "@/components/values";
 import { CALL_STATUS, policyOutcome } from "@/lib/labels";
-import { cost, provenance } from "@/lib/provenance";
+import { cost, count, provenance } from "@/lib/provenance";
 import type { Step, ToolCall } from "@/lib/types";
 import { visibleText } from "@/lib/visible-text";
 
@@ -12,11 +12,11 @@ export function Steps({ steps }: { steps: Step[] }) {
     <ol className="steps">
       {steps.map((step) => (
         <li key={step.position} className="card">
-          <h3>Step {step.position}</h3>
+          <h3>Step {step.position + 1}</h3>
           <p className="hint facts">
             <span>{provenance(visibleText(step.provider))}</span>
             <span>
-              {step.input_tokens} tokens in, {step.output_tokens} out
+              {count(step.input_tokens)} tokens in, {count(step.output_tokens)} out
             </span>
             <span>{cost(step.cost_usd)}</span>
           </p>
@@ -43,7 +43,7 @@ function Call({ call }: { call: ToolCall }) {
           </span>
         )}
       </p>
-      <Values value={call.arguments} />
+      <Values value={call.arguments} empty="No arguments" />
       {call.result && (
         <details>
           <summary>Result</summary>

@@ -7,11 +7,15 @@ export function provenance(provider: string): string {
 }
 
 /**
- * An estimated cost in US dollars, as the decimal text the API sends. Null means that the
- * price of the model is not known, which is not the same as free.
+ * An estimated cost in US dollars. Null means that the price of the model is not known, which
+ * is not the same as free. The API sends decimal text, for small amounts also as "1.2E-7",
+ * and stores ten decimals.
  */
 export function cost(amount: string | null): string {
-  if (amount === null) return "Cost unknown";
-  const [whole = "0", fraction = ""] = amount.split(".");
+  const value = amount === null ? Number.NaN : Number(amount);
+  if (!Number.isFinite(value)) return "Cost unknown";
+  const [whole = "0", fraction = ""] = value.toFixed(10).split(".");
   return `Estimated cost US$${whole}.${fraction.replace(/0+$/, "").padEnd(2, "0")}`;
 }
+
+export const count = (value: number) => value.toLocaleString("en");
