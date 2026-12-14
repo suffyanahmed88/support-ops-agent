@@ -11,6 +11,7 @@ from sqlalchemy.exc import DBAPIError
 
 from support_ops.agent.states import CallStatus, RunStatus
 from support_ops.db.models import AuditEntry, Order, Refund, RefundStatus, SandboxRefund
+from support_ops.llm.base import ModelRequest, ModelResponse
 from support_ops.llm.scripted import Turn, call, say
 from support_ops.payments.gateway import (
     GatewayUnavailableError,
@@ -150,12 +151,22 @@ async def test_splitting_a_large_refund_does_not_avoid_approval(harness: Harness
 
 
 async def test_concurrent_runs_share_one_automatic_limit(harness: Harness) -> None:
-    """Each refund fits the customer's limit alone, but both together do not."""
+    """Two refunds for different orders each fit the customer's limit, but not together."""
+    await create_order(harness.db, harness.tenant.customer, "acme-2")
     run_ids = [await harness.start(), await harness.start()]
-    script = [refund(1_500), say("ok")]
+    both_ready = asyncio.Barrier(2)
+
+    class SynchronizedProvider(RecordingProvider):
+        async def generate(self, request: ModelRequest) -> ModelResponse:
+            if not self.requests:
+                await both_ready.wait()
+            return await super().generate(request)
 
     await asyncio.gather(
-        *(harness.worker(RecordingProvider(script)).run_until_idle() for _ in range(2))
+        *(
+            harness.worker(SynchronizedProvider([refund(1_500, order), say("ok")])).run_until_idle()
+            for order in ("acme-1", "acme-2")
+        )
     )
 
     statuses = sorted([(await harness.run(run_id)).status for run_id in run_ids])
