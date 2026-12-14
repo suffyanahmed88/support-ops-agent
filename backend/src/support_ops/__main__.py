@@ -45,7 +45,11 @@ def main() -> None:
         return
 
     if arguments.command == "openapi":
-        print(json.dumps(create_app(Settings(environment="development")).openapi(), indent=2))
+        # Nothing is started, so the address of the database does not matter.
+        settings = Settings(
+            _env_file=None, environment="development", database_url="postgresql+asyncpg://unused"
+        )
+        print(json.dumps(create_app(settings).openapi(), indent=2))
         return
 
     settings = get_settings()
