@@ -126,7 +126,7 @@ async def test_every_endpoint_needs_a_token_unless_it_is_listed_as_public(
     app: FastAPI, client: httpx.AsyncClient
 ) -> None:
     paths = app.openapi()["paths"]
-    assert PUBLIC < set(paths)
+    assert set(paths) > PUBLIC
 
     for path in set(paths) - PUBLIC:
         for method in paths[path]:

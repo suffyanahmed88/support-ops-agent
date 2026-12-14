@@ -24,6 +24,8 @@ from support_ops.db.models import Organization
 from support_ops.db.session import Database
 from support_ops.main import create_app
 
+from .factories import Tenant, create_tenant
+
 BACKEND_DIR = Path(__file__).resolve().parent.parent
 
 APP_URL = os.environ.get(
@@ -95,6 +97,7 @@ def settings() -> Settings:
         log_level="WARNING",
         database_url=APP_URL,
         secret_key=SecretStr("test-secret-" + "x" * 32),
+        tickets_per_minute=10,
         cors_origins=["https://console.example"],
         embedded_worker=False,
     )
@@ -112,3 +115,13 @@ async def client(app: FastAPI) -> AsyncIterator[httpx.AsyncClient]:
     transport = httpx.ASGITransport(app=app)
     async with httpx.AsyncClient(transport=transport, base_url="http://test") as http:
         yield http
+
+
+@pytest.fixture
+async def acme(db: Database, settings: Settings) -> Tenant:
+    return await create_tenant(db, settings, "acme")
+
+
+@pytest.fixture
+async def globex(db: Database, settings: Settings) -> Tenant:
+    return await create_tenant(db, settings, "globex")

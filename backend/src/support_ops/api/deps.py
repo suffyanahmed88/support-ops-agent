@@ -27,6 +27,7 @@ class AppState:
     tokens: TokenService
     login_by_address: RateLimiter
     login_by_account: RateLimiter
+    ticket_intake: RateLimiter
 
 
 def get_state(connection: HTTPConnection) -> AppState:

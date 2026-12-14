@@ -34,6 +34,7 @@ class Settings(BaseSettings):
     access_token_minutes: int = Field(default=15, ge=1, le=60)
     login_attempts_per_address: int = Field(default=30, ge=1)
     login_attempts_per_account: int = Field(default=5, ge=1)
+    tickets_per_minute: int = Field(default=60, ge=1)
 
     # Agent runtime
     embedded_worker: bool = True

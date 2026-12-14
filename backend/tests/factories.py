@@ -2,10 +2,11 @@
 
 import uuid
 from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
 
 from support_ops.auth.tokens import TokenService
 from support_ops.config import Settings
-from support_ops.db.models import Organization, Role, User
+from support_ops.db.models import Customer, Order, OrderStatus, Organization, Role, User
 from support_ops.db.session import Database
 
 
@@ -41,3 +42,61 @@ async def create_user(
 
 def auth_headers(settings: Settings, user: User) -> dict[str, str]:
     return {"Authorization": f"Bearer {TokenService(settings).issue(user.id, user.org_id)}"}
+
+
+async def create_customer(db: Database, org: Org, name: str = "casey") -> Customer:
+    customer = Customer(
+        id=uuid.uuid4(), org_id=org.id, name=name.title(), email=f"{name}@customer.example"
+    )
+    async with db.org_session(org.id) as session:
+        session.add(customer)
+    return customer
+
+
+async def create_order(
+    db: Database,
+    customer: Customer,
+    number: str,
+    *,
+    total_cents: int = 5_000,
+    age: timedelta = timedelta(days=3),
+) -> Order:
+    order = Order(
+        id=uuid.uuid4(),
+        org_id=customer.org_id,
+        customer_id=customer.id,
+        number=number,
+        description="One test item",
+        status=OrderStatus.DELIVERED,
+        total_cents=total_cents,
+        placed_at=datetime.now(UTC) - age,
+    )
+    async with db.org_session(customer.org_id) as session:
+        session.add(order)
+    return order
+
+
+@dataclass(frozen=True)
+class Tenant:
+    """An organisation with one operator per role, one customer and one order."""
+
+    org: Org
+    customer: Customer
+    order: Order
+    users: dict[Role, User]
+    settings: Settings
+
+    def headers(self, role: Role) -> dict[str, str]:
+        return auth_headers(self.settings, self.users[role])
+
+
+async def create_tenant(db: Database, settings: Settings, slug: str) -> Tenant:
+    org = await create_org(db, slug)
+    customer = await create_customer(db, org)
+    return Tenant(
+        org=org,
+        customer=customer,
+        order=await create_order(db, customer, f"{slug}-1"),
+        users={role: await create_user(db, org, role) for role in Role},
+        settings=settings,
+    )
