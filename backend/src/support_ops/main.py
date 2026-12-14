@@ -6,13 +6,15 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
-from support_ops.api import health
+from support_ops.api import auth, health
 from support_ops.api.deps import AppState
 from support_ops.api.middleware import RequestContextMiddleware
 from support_ops.api.problems import install_error_handlers
+from support_ops.auth.tokens import TokenService
 from support_ops.config import Settings, get_settings
 from support_ops.db.session import Database
 from support_ops.logging import configure_logging
+from support_ops.rate_limit import RateLimiter
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
@@ -28,7 +30,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         )
         try:
             await db.check_role()
-            app.state.support_ops = AppState(settings=settings, db=db)
+            app.state.support_ops = AppState(
+                settings=settings,
+                db=db,
+                tokens=TokenService(settings),
+                login_by_address=RateLimiter(settings.login_attempts_per_address),
+                login_by_account=RateLimiter(settings.login_attempts_per_account),
+            )
             yield
         finally:
             await db.dispose()
@@ -56,4 +64,5 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     )
     install_error_handlers(app)
     app.include_router(health.router)
+    app.include_router(auth.router)
     return app

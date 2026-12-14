@@ -35,8 +35,7 @@ def problem(
 
 async def _app_error(_: Request, error: Exception) -> JSONResponse:
     assert isinstance(error, AppError)  # noqa: S101
-    headers = {"WWW-Authenticate": "Bearer"} if error.status == HTTPStatus.UNAUTHORIZED else None
-    return problem(error.status, error.code, error.detail, headers=headers, **error.extra)
+    return problem(error.status, error.code, error.detail, headers=error.headers, **error.extra)
 
 
 async def _validation_error(_: Request, error: Exception) -> JSONResponse:

@@ -14,11 +14,16 @@ class AppError(Exception):
         self.detail = detail
         self.code = code or self.code
         self.extra = extra
+        self.headers: dict[str, str] = {}
 
 
 class AuthenticationError(AppError):
     status = 401
     code = "not_authenticated"
+
+    def __init__(self, detail: str, *, code: str | None = None) -> None:
+        super().__init__(detail, code=code)
+        self.headers = {"WWW-Authenticate": "Bearer"}
 
 
 class PermissionDeniedError(AppError):
@@ -39,3 +44,12 @@ class ConflictError(AppError):
 class UnprocessableError(AppError):
     status = 422
     code = "unprocessable"
+
+
+class RateLimitedError(AppError):
+    status = 429
+    code = "rate_limited"
+
+    def __init__(self, retry_after_seconds: int) -> None:
+        super().__init__("Too many requests. Try again later.")
+        self.headers = {"Retry-After": str(retry_after_seconds)}

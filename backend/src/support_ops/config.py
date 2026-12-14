@@ -32,6 +32,8 @@ class Settings(BaseSettings):
 
     secret_key: SecretStr = SecretStr(DEVELOPMENT_SECRET)
     access_token_minutes: int = Field(default=15, ge=1, le=60)
+    login_attempts_per_address: int = Field(default=30, ge=1)
+    login_attempts_per_account: int = Field(default=5, ge=1)
 
     # Agent runtime
     embedded_worker: bool = True

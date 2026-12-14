@@ -3,6 +3,8 @@
 import uuid
 from dataclasses import dataclass
 
+from support_ops.auth.tokens import TokenService
+from support_ops.config import Settings
 from support_ops.db.models import Organization, Role, User
 from support_ops.db.session import Database
 
@@ -35,3 +37,7 @@ async def create_user(
     async with db.org_session(org.id) as session:
         session.add(user)
     return user
+
+
+def auth_headers(settings: Settings, user: User) -> dict[str, str]:
+    return {"Authorization": f"Bearer {TokenService(settings).issue(user.id, user.org_id)}"}
