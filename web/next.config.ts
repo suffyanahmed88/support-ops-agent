@@ -1,6 +1,9 @@
 import type { NextConfig } from "next";
 
 const config: NextConfig = {
+  // Next.js otherwise writes instruction files for AI tools into the repository.
+  agentRules: false,
+  experimental: { agentUpgrade: false },
   poweredByHeader: false,
   reactStrictMode: true,
   headers: async () => [
