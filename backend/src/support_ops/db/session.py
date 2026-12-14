@@ -20,7 +20,12 @@ class UnsafeDatabaseRoleError(RuntimeError):
 class Database:
     def __init__(self, url: str, *, pool_size: int = 5, max_overflow: int = 5) -> None:
         self.engine = create_async_engine(
-            url, pool_size=pool_size, max_overflow=max_overflow, pool_pre_ping=True
+            url,
+            pool_size=pool_size,
+            max_overflow=max_overflow,
+            pool_pre_ping=True,
+            # Statement parameters hold customer data, and database errors are logged.
+            hide_parameters=True,
         )
         self._sessions = async_sessionmaker(self.engine, expire_on_commit=False)
 

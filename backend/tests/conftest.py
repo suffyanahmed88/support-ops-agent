@@ -12,12 +12,17 @@ import sys
 from collections.abc import AsyncIterator
 from pathlib import Path
 
+import httpx
 import pytest
+from fastapi import FastAPI
+from pydantic import SecretStr
 from sqlalchemy import make_url, text
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine, create_async_engine
 
-from support_ops.db.base import Base
+from support_ops.config import Settings
+from support_ops.db.models import Organization
 from support_ops.db.session import Database
+from support_ops.main import create_app
 
 BACKEND_DIR = Path(__file__).resolve().parent.parent
 
@@ -72,7 +77,7 @@ async def owner(owner_engine: AsyncEngine) -> AsyncIterator[AsyncConnection]:
 @pytest.fixture
 async def db(owner_engine: AsyncEngine) -> AsyncIterator[Database]:
     """The application's database, empty."""
-    tables = ", ".join(table.name for table in Base.metadata.sorted_tables)
+    tables = ", ".join(table.name for table in Organization.metadata.sorted_tables)
     async with owner_engine.begin() as connection:
         # Only a superuser can switch the append-only triggers off like this.
         await connection.execute(text("SET LOCAL session_replication_role = replica"))
@@ -80,3 +85,30 @@ async def db(owner_engine: AsyncEngine) -> AsyncIterator[Database]:
     database = Database(APP_URL)
     yield database
     await database.dispose()
+
+
+@pytest.fixture(scope="session")
+def settings() -> Settings:
+    return Settings(
+        _env_file=None,
+        environment="test",
+        log_level="WARNING",
+        database_url=APP_URL,
+        secret_key=SecretStr("test-secret-" + "x" * 32),
+        cors_origins=["https://console.example"],
+        embedded_worker=False,
+    )
+
+
+@pytest.fixture
+async def app(db: Database, settings: Settings) -> AsyncIterator[FastAPI]:
+    application = create_app(settings)
+    async with application.router.lifespan_context(application):
+        yield application
+
+
+@pytest.fixture
+async def client(app: FastAPI) -> AsyncIterator[httpx.AsyncClient]:
+    transport = httpx.ASGITransport(app=app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as http:
+        yield http

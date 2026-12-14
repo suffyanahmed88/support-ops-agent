@@ -26,6 +26,10 @@ class Settings(BaseSettings):
     database_pool_size: int = Field(default=5, ge=1, le=50)
     database_max_overflow: int = Field(default=5, ge=0, le=50)
 
+    # Browser origins allowed to call the API, for example ["https://support.example.com"].
+    cors_origins: list[str] = []
+    max_body_bytes: int = Field(default=64 * 1024, ge=1024)
+
     secret_key: SecretStr = SecretStr(DEVELOPMENT_SECRET)
     access_token_minutes: int = Field(default=15, ge=1, le=60)
 

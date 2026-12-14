@@ -7,10 +7,7 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 from sqlalchemy import Connection
 from sqlalchemy.ext.asyncio import create_async_engine
 
-from support_ops.db import models
-from support_ops.db.base import Base
-
-assert models  # noqa: S101 (imported so that every table is registered on the metadata)
+from support_ops.db.models import Organization
 
 
 class MigrationSettings(BaseSettings):
@@ -20,7 +17,7 @@ class MigrationSettings(BaseSettings):
 
 
 def run_migrations(connection: Connection) -> None:
-    context.configure(connection=connection, target_metadata=Base.metadata)
+    context.configure(connection=connection, target_metadata=Organization.metadata)
     with context.begin_transaction():
         context.run_migrations()
 
