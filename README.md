@@ -27,6 +27,9 @@ no money.
 - **Operator dashboard** in Next.js: the ticket queue, runs that update live and recover from a lost
   connection, an approval inbox, and the audit history. Every step shows which provider and model
   made it and what it cost.
+- **Metrics** for requests, runs, approvals waiting and model cost, on a separate port that is closed
+  unless it is configured. [docs/runbook.md](docs/runbook.md) covers settings, health checks,
+  rotating secrets, backups and common failures.
 - **Organisation isolation** with PostgreSQL row-level security on every table.
 - **Append-only audit log**, and live run events over a WebSocket with replay from a cursor.
 
@@ -105,7 +108,8 @@ uv run pytest
 ```
 
 The tests use a separate database, `supportops_test`, which they drop and recreate. CI runs the same
-steps and also rolls all migrations back and forward.
+steps and also rolls all migrations back and forward. It also scans the history for secrets with
+Gitleaks and audits the Python and npm dependencies, and Dependabot proposes updates weekly.
 
 In `web/`:
 
@@ -171,8 +175,9 @@ scores here.
 
 Not built yet:
 
+- Container images for the application and a single command that starts everything
 - Browser tests in CI
-- Container images for the application, metrics and tracing, and an operations runbook
+- A threat model, tracing, and a load test with published results
 - Sending replies by email, resolving uncertain refunds, expiring approvals and cancelling runs
 
 ## License
