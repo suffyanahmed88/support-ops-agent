@@ -31,6 +31,7 @@ from support_ops.db.session import Database
 from support_ops.llm.base import ModelProvider
 from support_ops.llm.factory import build_provider, provider_name
 from support_ops.logging import configure_logging
+from support_ops.metrics import serving_metrics
 from support_ops.payments.gateway import PaymentGateway
 from support_ops.payments.sandbox import SandboxGateway
 from support_ops.rate_limit import RateLimiter
@@ -92,7 +93,11 @@ def create_app(
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         notifier = Notifier(settings.database_url)
-        async with open_database(settings) as db, notifier.listening():
+        async with (
+            open_database(settings) as db,
+            notifier.listening(),
+            serving_metrics(settings, db),
+        ):
             app.state.support_ops = AppState(
                 settings=settings,
                 db=db,
@@ -155,6 +160,7 @@ async def run_worker(settings: Settings) -> None:
         open_provider(settings) as provider,
         open_database(settings) as db,
         notifier.listening(),
+        serving_metrics(settings, db),
     ):
         worker = build_worker(db, settings, provider, SandboxGateway(db))
         notifier.on_queued(worker.wake)

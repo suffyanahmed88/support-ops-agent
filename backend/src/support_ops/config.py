@@ -34,6 +34,10 @@ class Settings(BaseSettings):
     cors_origins: list[str] = []
     max_body_bytes: int = Field(default=64 * 1024, ge=1024)
 
+    # Prometheus metrics, on a port of their own. Off unless the port is set.
+    metrics_port: int | None = Field(default=None, ge=1, le=65535)
+    metrics_host: str = "127.0.0.1"
+
     secret_key: SecretStr = SecretStr(DEVELOPMENT_SECRET)
     access_token_minutes: int = Field(default=15, ge=1, le=60)
     # How long an access token can be renewed before the operator has to log in again.

@@ -23,7 +23,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import undefer
 
 from support_ops.agent.conversation import SYSTEM_PROMPT, Turn, build_conversation
-from support_ops.agent.states import OPEN_CALL_STATUSES, CallStatus, RunStatus
+from support_ops.agent.states import (
+    ACTIVE_RUN_STATUSES,
+    OPEN_CALL_STATUSES,
+    CallStatus,
+    RunStatus,
+)
 from support_ops.agent.tools import (
     InvalidArgumentsError,
     Tool,
@@ -51,6 +56,7 @@ from support_ops.llm.base import (
     ModelUnavailableError,
 )
 from support_ops.logging import get_logger
+from support_ops.metrics import count_finished_run, count_model_call, count_model_usage
 from support_ops.payments.gateway import (
     GatewayUnavailableError,
     PaymentGateway,
@@ -153,6 +159,9 @@ class AgentRuntime:
                 raise LeaseLostError
             run.lease_expires_at = func.now() + timedelta(seconds=self._settings.lease_seconds)
             yield session, run
+        # After the commit, so that nothing is counted that did not happen.
+        if run.status not in ACTIVE_RUN_STATUSES:
+            count_finished_run(run.status, run.stop_reason)
 
     async def _release(self, lease: Lease) -> None:
         async with self._locked(lease) as (_, run):
@@ -198,20 +207,29 @@ class AgentRuntime:
                 response = await self._provider.generate(request)
         except TimeoutError:
             logger.warning("model.timeout")
+            count_model_call(self._provider.name, "timeout")
             async with self._locked(lease) as (session, run):
                 await self._retry_later(session, run, ModelUnavailableError.reason)
             return False
         except ModelUnavailableError as error:
             logger.warning("model.unavailable", reason=error.reason, error=str(error))
+            count_model_call(self._provider.name, error.reason)
             async with self._locked(lease) as (session, run):
                 await self._retry_later(session, run, error.reason, error.retry_after)
             return False
         except ModelRejectedError as error:
             logger.warning("model.rejected", reason=error.reason, error=str(error))
+            count_model_call(self._provider.name, error.reason)
             async with self._locked(lease) as (session, run):
                 await self._fail(session, run, error.reason)
             return False
 
+        # Before recording the turn: the call has been paid for even if that fails.
+        usage = response.usage
+        count_model_call(self._provider.name, "ok")
+        count_model_usage(
+            self._provider.name, usage.input_tokens, usage.output_tokens, response.cost_usd
+        )
         async with self._locked(lease) as (session, run):
             await self._record_turn(session, run, response)
             return run.status is RunStatus.RUNNING

@@ -69,8 +69,8 @@ class Database:
     async def system_session(self) -> AsyncIterator[AsyncSession]:
         """One transaction with the narrow cross-organisation access the policies allow.
 
-        Only two callers need it: login, which looks a user up by email, and the
-        worker, which picks the next run from the queue.
+        Only three callers need it: login, which looks a user up by email, the worker,
+        which picks the next run from the queue, and the metrics, which count active runs.
         """
         async with self._sessions() as session, session.begin():
             await session.execute(text("SELECT set_config('app.system_scope', 'on', true)"))

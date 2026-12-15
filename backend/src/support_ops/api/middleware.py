@@ -10,6 +10,7 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from support_ops.api.problems import problem
 from support_ops.logging import get_logger
+from support_ops.metrics import count_request
 
 logger = get_logger(__name__)
 
@@ -71,12 +72,16 @@ class RequestContextMiddleware:
             response = problem(500, "internal_error", "An unexpected error occurred.")
             await response(scope, receive, send_with_id)
         finally:
+            seconds = time.perf_counter() - started
+            # The router has put the matched route into the scope by now.
+            route = getattr(scope.get("route"), "path", None)
+            count_request(scope["method"], route, status, seconds)
             logger.info(
                 "request.finished",
                 method=scope["method"],
                 path=scope["path"],
                 status=status,
-                duration_ms=round((time.perf_counter() - started) * 1000, 1),
+                duration_ms=round(seconds * 1000, 1),
             )
 
     def _reject_body(self, headers: Headers) -> ASGIApp | None:
