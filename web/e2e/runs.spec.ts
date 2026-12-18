@@ -13,7 +13,7 @@ interface RunEvent {
 
 test.describe("an agent of the second organisation", () => {
   // Its customer has no refunds yet. Earlier ones would count towards the automatic limit.
-  const operator = "agent@harbor";
+  const operator = "agent@org-b";
   test.use({ storageState: signedInAs(operator) });
 
   test("starts a run and sees every step arrive", async ({ page, request }) => {

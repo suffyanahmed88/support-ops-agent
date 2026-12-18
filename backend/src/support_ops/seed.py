@@ -31,7 +31,7 @@ RULES = Rules(
     max_order_age_days=90,
     auto_reply=True,
     max_auto_replies_per_run=1,
-    allowed_link_domains=frozenset({"help.lantern.example"}),
+    allowed_link_domains=frozenset({"help.org-a.example"}),
 )
 
 ARTICLES = [
@@ -80,9 +80,9 @@ async def seed(db: Database, settings: Settings) -> bool:
     if settings.environment != "development":
         raise SeedRefusedError("The demo data may only be created in development.")
     password_hash = hash_password(DEMO_PASSWORD)
-    created = await _seed_org(db, "lantern", "Lantern Goods (demo)", password_hash)
+    created = await _seed_org(db, "org-a", "Demo Org A", password_hash)
     # A second organisation, to see that neither can reach the other's data.
-    await _seed_org(db, "harbor", "Harbor Supplies (demo)", password_hash)
+    await _seed_org(db, "org-b", "Demo Org B", password_hash)
     return created
 
 
@@ -112,7 +112,10 @@ async def _seed_org(db: Database, slug: str, name: str, password_hash: str) -> b
             ]
         }
         customer = Customer(
-            id=uuid.uuid4(), org_id=org_id, name="Robin Sample", email="robin@customer.example"
+            id=uuid.uuid4(),
+            org_id=org_id,
+            name="Sample Customer",
+            email="customer@customer.example",
         )
         session.add_all([*users.values(), customer])
         await session.flush()

@@ -38,7 +38,7 @@ export async function openTicket(
   operator: OperatorName = "agent",
 ): Promise<string> {
   const ticket = await api<{ id: string }>(request, operator, "POST", "/v1/tickets", {
-    customer_email: "robin@customer.example",
+    customer_email: "customer@customer.example",
     subject,
     body,
   });

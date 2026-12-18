@@ -29,7 +29,7 @@ test("a wrong password is refused without saying what was wrong", async ({ page 
   await page.goto("/login");
   await signIn(page, "nobody", "wrong");
   await expect(page.getByText("The email or password is incorrect.")).toBeVisible();
-  await expect(page.getByLabel("Email")).toHaveValue("nobody@lantern.example");
+  await expect(page.getByLabel("Email")).toHaveValue("nobody@org-a.example");
   await expectAccessible(page);
 });
 

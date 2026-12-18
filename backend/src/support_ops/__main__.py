@@ -21,9 +21,7 @@ async def run_seed(settings: Settings) -> None:
         except SeedRefusedError as error:
             raise SystemExit(str(error)) from error
     print("Demo data created." if created else "Demo data already exists.")
-    print(
-        f"Log in as admin, approver, approver2, agent or viewer @lantern.example: {DEMO_PASSWORD}"
-    )
+    print(f"Log in as admin, approver, approver2, agent or viewer @org-a.example: {DEMO_PASSWORD}")
 
 
 def main() -> None:

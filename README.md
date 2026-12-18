@@ -58,7 +58,7 @@ npm ci
 npm run dev                            # http://127.0.0.1:8101
 ```
 
-Sign in as `agent@lantern.example` to start the agent on a ticket, and as `approver@lantern.example`
+Sign in as `agent@org-a.example` to start the agent on a ticket, and as `approver@org-a.example`
 to decide. `viewer`, `approver2` and `admin` exist too. The password of all demo accounts is
 `demo-password`.
 

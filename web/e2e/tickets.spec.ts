@@ -23,7 +23,7 @@ test("a long queue is read page by page", async ({ page, request }) => {
     await openTicket(request, `Question ${number}`, "A question.");
   }
   await page.goto("/tickets");
-  await expect(page.getByRole("listitem").filter({ hasText: "Robin Sample" })).toHaveCount(25);
+  await expect(page.getByRole("listitem").filter({ hasText: "Sample Customer" })).toHaveCount(25);
   await page.getByRole("link", { name: "Older" }).click();
   await expect(page.getByRole("link", { name: "Question 1", exact: true })).toBeVisible();
   await page.getByRole("link", { name: "Back to the newest" }).click();

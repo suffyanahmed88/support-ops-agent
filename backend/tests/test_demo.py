@@ -31,7 +31,7 @@ async def test_the_demo_tickets_end_as_described(db: Database, demo_settings: Se
     ):
         login = await http.post(
             "/v1/auth/login",
-            json={"email": "approver@lantern.example", "password": DEMO_PASSWORD},
+            json={"email": "approver@org-a.example", "password": DEMO_PASSWORD},
         )
         http.headers["Authorization"] = f"Bearer {login.json()['access_token']}"
 

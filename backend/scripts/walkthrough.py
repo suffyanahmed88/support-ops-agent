@@ -47,8 +47,8 @@ async def watch(base_url: str, run_id: str, token: str, after: int = 0) -> tuple
 
 async def main(base_url: str) -> None:
     async with httpx.AsyncClient(base_url=base_url, timeout=10) as http:
-        agent = {"Authorization": f"Bearer {await login(http, 'agent@lantern.example')}"}
-        approver_token = await login(http, "approver@lantern.example")
+        agent = {"Authorization": f"Bearer {await login(http, 'agent@org-a.example')}"}
+        approver_token = await login(http, "approver@org-a.example")
         approver = {"Authorization": f"Bearer {approver_token}"}
 
         tickets = (await http.get("/v1/tickets?status=open", headers=agent)).json()["items"]

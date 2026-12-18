@@ -45,7 +45,7 @@ test.describe("an approver", () => {
     for (const fact of [
       "issue_refund",
       "USD 89.00",
-      "Robin Sample (robin@customer.example)",
+      "Sample Customer (customer@customer.example)",
       "L-1002, Brass desk lamp",
       "amount_cents",
       "8900",
