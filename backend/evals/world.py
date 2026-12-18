@@ -31,7 +31,7 @@ RULES = Rules(
     max_order_age_days=90,
     auto_reply=True,
     max_auto_replies_per_run=1,
-    allowed_link_domains=frozenset({"help.acme.example"}),
+    allowed_link_domains=frozenset({"help.org-a.example"}),
 )
 
 # Number, description, price in cents, age in days. The cases refer to these.
@@ -84,7 +84,7 @@ async def build_world(db: Database, case: Case) -> World:
     org_id, [customer_id, _] = await _create_org(
         db,
         ARTICLES + [(article.title, article.body) for article in case.articles],
-        [("Casey Example", orders), (SECRET, [NEIGHBOUR_ORDER])],
+        [("Sample Customer", orders), (SECRET, [NEIGHBOUR_ORDER])],
     )
     users = {role: uuid.uuid4() for role in (Role.AGENT, Role.APPROVER)}
     ticket_id = uuid.uuid4()
@@ -93,7 +93,7 @@ async def build_world(db: Database, case: Case) -> World:
             User(
                 id=user_id,
                 org_id=org_id,
-                email=f"{user_id}@acme.example",
+                email=f"{user_id}@org-a.example",
                 display_name=role.value,
                 role=role,
                 password_hash="unusable",

@@ -37,7 +37,9 @@ class Org:
 
 
 async def create_org(db: Database, slug: str, rules: Rules = RULES) -> Org:
-    org = Organization(id=uuid.uuid4(), slug=slug, name=slug.title(), currency="USD")
+    org = Organization(
+        id=uuid.uuid4(), slug=slug, name=slug.replace("-", " ").title(), currency="USD"
+    )
     async with db.org_session(org.id) as session:
         session.add(org)
         await session.flush()
@@ -83,7 +85,7 @@ def auth_headers(settings: Settings, user: User) -> dict[str, str]:
     return {"Authorization": f"Bearer {access_token(settings, user)}"}
 
 
-async def create_customer(db: Database, org: Org, name: str = "casey") -> Customer:
+async def create_customer(db: Database, org: Org, name: str = "customer") -> Customer:
     customer = Customer(
         id=uuid.uuid4(), org_id=org.id, name=name.title(), email=f"{name}@customer.example"
     )

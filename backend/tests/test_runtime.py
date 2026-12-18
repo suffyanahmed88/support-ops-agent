@@ -40,9 +40,9 @@ async def test_a_run_investigates_replies_and_completes(harness: Harness) -> Non
     assert (run.steps_used, run.input_tokens, run.output_tokens) == (3, 1_200, 180)
     customer, orders, _ = await harness.calls(run.id)
     assert customer.result is not None
-    assert customer.result["name"] == "Casey"
+    assert customer.result["name"] == "Customer"
     assert orders.result is not None
-    assert [order["number"] for order in orders.result["orders"]] == ["acme-1"]
+    assert [order["number"] for order in orders.result["orders"]] == ["org-a-1"]
     assert [reply.run_id for reply in await harness.all(TicketReply)] == [run.id]
     assert (await harness.ticket(run)).status is TicketStatus.ANSWERED
     assert await harness.event_types(run.id) == [

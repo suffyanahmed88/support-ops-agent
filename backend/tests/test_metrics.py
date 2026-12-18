@@ -25,12 +25,12 @@ def value(name: str, **labels: str) -> float:
 
 
 async def test_requests_are_counted_by_route_and_never_by_path(
-    client: httpx.AsyncClient, acme: Tenant
+    client: httpx.AsyncClient, org_a: Tenant
 ) -> None:
     labels = {"method": "GET", "route": "/v1/runs/{run_id}", "status": "404"}
     before = value("http_requests_total", **labels)
     missing = uuid.uuid4()
-    await client.get(f"/v1/runs/{missing}", headers=acme.headers(Role.VIEWER))
+    await client.get(f"/v1/runs/{missing}", headers=org_a.headers(Role.VIEWER))
     await client.get(f"/{missing}")
     await client.request("BREW", "/healthz")
 
@@ -79,12 +79,12 @@ async def test_runs_and_model_calls_are_counted(harness: Harness) -> None:
 
 
 async def test_waiting_approvals_of_all_organisations_are_counted(
-    db: Database, acme: Tenant, globex: Tenant, settings: Settings
+    db: Database, org_a: Tenant, org_b: Tenant, settings: Settings
 ) -> None:
     held = call(("send_reply", {"body": "See https://elsewhere.example"}))
-    for tenant in (acme, globex):
+    for tenant in (org_a, org_b):
         await Harness(db, tenant, settings).play([held])
-    await Harness(db, acme, settings).start()
+    await Harness(db, org_a, settings).start()
 
     await sample_active_runs(db)
 

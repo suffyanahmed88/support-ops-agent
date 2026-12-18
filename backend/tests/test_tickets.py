@@ -10,16 +10,16 @@ from support_ops.db.session import Database
 from .factories import Tenant, create_customer
 
 NEW_TICKET = {
-    "customer_email": "casey@customer.example",
+    "customer_email": "customer@customer.example",
     "subject": "Broken mug",
     "body": "My mug arrived broken.",
 }
 
 
-async def test_an_agent_opens_a_ticket(client: httpx.AsyncClient, acme: Tenant) -> None:
-    created = await client.post("/v1/tickets", json=NEW_TICKET, headers=acme.headers(Role.AGENT))
+async def test_an_agent_opens_a_ticket(client: httpx.AsyncClient, org_a: Tenant) -> None:
+    created = await client.post("/v1/tickets", json=NEW_TICKET, headers=org_a.headers(Role.AGENT))
     fetched = await client.get(
-        f"/v1/tickets/{created.json()['id']}", headers=acme.headers(Role.VIEWER)
+        f"/v1/tickets/{created.json()['id']}", headers=org_a.headers(Role.VIEWER)
     )
 
     assert created.status_code == 201
@@ -28,18 +28,18 @@ async def test_an_agent_opens_a_ticket(client: httpx.AsyncClient, acme: Tenant) 
     assert fetched.json()["created_at"].endswith("Z")
 
 
-async def test_a_viewer_cannot_open_a_ticket(client: httpx.AsyncClient, acme: Tenant) -> None:
-    response = await client.post("/v1/tickets", json=NEW_TICKET, headers=acme.headers(Role.VIEWER))
+async def test_a_viewer_cannot_open_a_ticket(client: httpx.AsyncClient, org_a: Tenant) -> None:
+    response = await client.post("/v1/tickets", json=NEW_TICKET, headers=org_a.headers(Role.VIEWER))
 
     assert (response.status_code, response.json()["code"]) == (403, "permission_denied")
 
 
 async def test_tickets_are_invisible_to_other_organisations(
-    client: httpx.AsyncClient, acme: Tenant, globex: Tenant
+    client: httpx.AsyncClient, org_a: Tenant, org_b: Tenant
 ) -> None:
-    created = await client.post("/v1/tickets", json=NEW_TICKET, headers=acme.headers(Role.AGENT))
+    created = await client.post("/v1/tickets", json=NEW_TICKET, headers=org_a.headers(Role.AGENT))
 
-    outsider = globex.headers(Role.ADMIN)
+    outsider = org_b.headers(Role.ADMIN)
     fetched = await client.get(f"/v1/tickets/{created.json()['id']}", headers=outsider)
     listed = await client.get("/v1/tickets", headers=outsider)
 
@@ -48,20 +48,20 @@ async def test_tickets_are_invisible_to_other_organisations(
 
 
 async def test_a_customer_of_another_organisation_is_unknown(
-    client: httpx.AsyncClient, db: Database, acme: Tenant, globex: Tenant
+    client: httpx.AsyncClient, db: Database, org_a: Tenant, org_b: Tenant
 ) -> None:
-    customer = await create_customer(db, acme.org, "only-acme")
+    customer = await create_customer(db, org_a.org, "only-org-a")
     ticket = NEW_TICKET | {"customer_email": customer.email}
 
-    response = await client.post("/v1/tickets", json=ticket, headers=globex.headers(Role.AGENT))
+    response = await client.post("/v1/tickets", json=ticket, headers=org_b.headers(Role.AGENT))
 
     assert (response.status_code, response.json()["code"]) == (422, "unknown_customer")
 
 
 async def test_concurrent_retries_with_one_idempotency_key_open_one_ticket(
-    client: httpx.AsyncClient, acme: Tenant
+    client: httpx.AsyncClient, org_a: Tenant
 ) -> None:
-    headers = acme.headers(Role.AGENT) | {"Idempotency-Key": "message-1"}
+    headers = org_a.headers(Role.AGENT) | {"Idempotency-Key": "message-1"}
 
     responses = await asyncio.gather(
         *(client.post("/v1/tickets", json=NEW_TICKET, headers=headers) for _ in range(4))
@@ -75,8 +75,8 @@ async def test_concurrent_retries_with_one_idempotency_key_open_one_ticket(
     assert (different.status_code, different.json()["code"]) == (409, "idempotency_key_reused")
 
 
-async def test_pages_cover_every_ticket_once(client: httpx.AsyncClient, acme: Tenant) -> None:
-    headers = acme.headers(Role.AGENT)
+async def test_pages_cover_every_ticket_once(client: httpx.AsyncClient, org_a: Tenant) -> None:
+    headers = org_a.headers(Role.AGENT)
     ids = [
         (await client.post("/v1/tickets", json=NEW_TICKET, headers=headers)).json()["id"]
         for _ in range(3)
@@ -92,21 +92,21 @@ async def test_pages_cover_every_ticket_once(client: httpx.AsyncClient, acme: Te
 
 
 @pytest.mark.parametrize("query", ["limit=0", "limit=101"])
-async def test_page_sizes_are_capped(client: httpx.AsyncClient, acme: Tenant, query: str) -> None:
-    response = await client.get(f"/v1/tickets?{query}", headers=acme.headers(Role.VIEWER))
+async def test_page_sizes_are_capped(client: httpx.AsyncClient, org_a: Tenant, query: str) -> None:
+    response = await client.get(f"/v1/tickets?{query}", headers=org_a.headers(Role.VIEWER))
 
     assert response.status_code == 422
 
 
 async def test_ticket_intake_is_rate_limited_per_organisation(
-    client: httpx.AsyncClient, acme: Tenant, globex: Tenant, settings: Settings
+    client: httpx.AsyncClient, org_a: Tenant, org_b: Tenant, settings: Settings
 ) -> None:
-    headers = acme.headers(Role.AGENT) | {"Idempotency-Key": "same"}
+    headers = org_a.headers(Role.AGENT) | {"Idempotency-Key": "same"}
     for _ in range(settings.tickets_per_minute):
         await client.post("/v1/tickets", json=NEW_TICKET, headers=headers)
 
     blocked = await client.post("/v1/tickets", json=NEW_TICKET, headers=headers)
-    other = await client.post("/v1/tickets", json=NEW_TICKET, headers=globex.headers(Role.AGENT))
+    other = await client.post("/v1/tickets", json=NEW_TICKET, headers=org_b.headers(Role.AGENT))
 
     assert blocked.status_code == 429
     assert other.status_code == 201
@@ -114,10 +114,10 @@ async def test_ticket_intake_is_rate_limited_per_organisation(
 
 @pytest.mark.parametrize("field", ["customer_email", "subject", "body"])
 async def test_characters_that_cannot_be_stored_are_refused(
-    client: httpx.AsyncClient, acme: Tenant, field: str
+    client: httpx.AsyncClient, org_a: Tenant, field: str
 ) -> None:
     ticket = NEW_TICKET | {field: "a\x00b"}
 
-    response = await client.post("/v1/tickets", json=ticket, headers=acme.headers(Role.AGENT))
+    response = await client.post("/v1/tickets", json=ticket, headers=org_a.headers(Role.AGENT))
 
     assert (response.status_code, response.json()["code"]) == (422, "invalid_request")

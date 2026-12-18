@@ -16,7 +16,7 @@ from support_ops.payments.sandbox import SandboxGateway
 
 EXIT_CODE = 42
 REFUND_SCRIPT = [
-    call(("issue_refund", {"order_number": "acme-1", "amount_cents": 1_500, "reason": "Broken"})),
+    call(("issue_refund", {"order_number": "org-a-1", "amount_cents": 1_500, "reason": "Broken"})),
     say("Refunded."),
 ]
 

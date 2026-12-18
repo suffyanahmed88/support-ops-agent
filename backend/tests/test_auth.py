@@ -27,8 +27,8 @@ async def login(client: httpx.AsyncClient, email: str, password: str) -> httpx.R
 async def test_login_returns_a_token_that_identifies_the_operator(
     client: httpx.AsyncClient, db: Database
 ) -> None:
-    acme = await create_org(db, "acme")
-    user = await create_user(db, acme, Role.APPROVER, password_hash=hash_password(PASSWORD))
+    org_a = await create_org(db, "org-a")
+    user = await create_user(db, org_a, Role.APPROVER, password_hash=hash_password(PASSWORD))
 
     response = await login(client, user.email.upper(), PASSWORD)
     token = response.json()["access_token"]
@@ -41,23 +41,23 @@ async def test_login_returns_a_token_that_identifies_the_operator(
 async def test_wrong_password_unknown_email_and_inactive_user_look_the_same(
     client: httpx.AsyncClient, db: Database
 ) -> None:
-    acme = await create_org(db, "acme")
+    org_a = await create_org(db, "org-a")
     hashed = hash_password(PASSWORD)
-    user = await create_user(db, acme, Role.AGENT, password_hash=hashed)
-    former = await create_user(db, acme, Role.AGENT, name="former", password_hash=hashed)
-    async with db.org_session(acme.id) as session:
+    user = await create_user(db, org_a, Role.AGENT, password_hash=hashed)
+    former = await create_user(db, org_a, Role.AGENT, name="former", password_hash=hashed)
+    async with db.org_session(org_a.id) as session:
         await session.execute(update(User).where(User.id == former.id).values(is_active=False))
 
     responses = [
         await login(client, user.email, "wrong"),
-        await login(client, "nobody@acme.example", PASSWORD),
+        await login(client, "nobody@org-a.example", PASSWORD),
         await login(client, former.email, PASSWORD),
     ]
 
     bodies = [{**response.json(), "request_id": None} for response in responses]
     assert [response.status_code for response in responses] == [401, 401, 401]
     assert bodies[0] == bodies[1] == bodies[2]
-    async with db.org_session(acme.id) as session:
+    async with db.org_session(org_a.id) as session:
         audited = (await session.scalars(select(AuditEntry.action))).all()
     assert audited == ["auth.login_failed", "auth.login_failed"]
 
@@ -66,16 +66,16 @@ async def test_repeated_login_attempts_are_limited(
     client: httpx.AsyncClient, settings: Settings
 ) -> None:
     for _ in range(settings.login_attempts_per_account):
-        assert (await login(client, "a@acme.example", "guess")).status_code == 401
+        assert (await login(client, "a@org-a.example", "guess")).status_code == 401
 
-    blocked = await login(client, "a@acme.example", "guess")
+    blocked = await login(client, "a@org-a.example", "guess")
 
     assert blocked.status_code == 429
     assert 0 < int(blocked.headers["retry-after"]) <= 60
 
 
 async def test_a_rejected_password_is_not_echoed(client: httpx.AsyncClient) -> None:
-    response = await login(client, "a@acme.example", "s3cret" * 100)
+    response = await login(client, "a@org-a.example", "s3cret" * 100)
 
     assert response.status_code == 422
     assert "s3cret" not in response.text
@@ -84,12 +84,12 @@ async def test_a_rejected_password_is_not_echoed(client: httpx.AsyncClient) -> N
 async def test_deactivation_applies_to_tokens_already_issued(
     client: httpx.AsyncClient, db: Database, settings: Settings
 ) -> None:
-    acme = await create_org(db, "acme")
-    user = await create_user(db, acme, Role.ADMIN)
+    org_a = await create_org(db, "org-a")
+    user = await create_user(db, org_a, Role.ADMIN)
     headers = auth_headers(settings, user)
     assert (await client.get("/v1/auth/me", headers=headers)).status_code == 200
 
-    async with db.org_session(acme.id) as session:
+    async with db.org_session(org_a.id) as session:
         await session.execute(update(User).values(is_active=False))
 
     assert (await client.get("/v1/auth/me", headers=headers)).status_code == 401
@@ -102,8 +102,8 @@ def bearer(response: httpx.Response) -> dict[str, str]:
 async def test_a_token_can_be_renewed_until_the_session_ends(
     client: httpx.AsyncClient, db: Database, owner: AsyncConnection
 ) -> None:
-    acme = await create_org(db, "acme")
-    user = await create_user(db, acme, Role.AGENT, password_hash=hash_password(PASSWORD))
+    org_a = await create_org(db, "org-a")
+    user = await create_user(db, org_a, Role.AGENT, password_hash=hash_password(PASSWORD))
 
     async def session_ends_in(seconds: int) -> None:
         ends_at = datetime.now(UTC) + timedelta(seconds=seconds)
@@ -129,8 +129,8 @@ async def test_a_token_can_be_renewed_until_the_session_ends(
 async def test_logging_out_ends_every_token_of_that_session_only(
     client: httpx.AsyncClient, db: Database
 ) -> None:
-    acme = await create_org(db, "acme")
-    user = await create_user(db, acme, Role.AGENT, password_hash=hash_password(PASSWORD))
+    org_a = await create_org(db, "org-a")
+    user = await create_user(db, org_a, Role.AGENT, password_hash=hash_password(PASSWORD))
     laptop, phone = [await login(client, user.email, PASSWORD) for _ in range(2)]
     renewed = await client.post("/v1/auth/renew", headers=bearer(laptop))
 
@@ -142,7 +142,7 @@ async def test_logging_out_ends_every_token_of_that_session_only(
         for login_ in (laptop, renewed, phone)
     ]
     assert statuses == [401, 401, 200]
-    async with db.org_session(acme.id) as session:
+    async with db.org_session(org_a.id) as session:
         audited = (await session.scalars(select(AuditEntry.action))).all()
     assert audited[-1] == "auth.logged_out"
 
@@ -151,8 +151,8 @@ async def test_logging_out_ends_every_token_of_that_session_only(
 async def test_bad_tokens_are_rejected(
     client: httpx.AsyncClient, db: Database, settings: Settings, change: str
 ) -> None:
-    acme = await create_org(db, "acme")
-    user = await create_user(db, acme, Role.ADMIN)
+    org_a = await create_org(db, "org-a")
+    user = await create_user(db, org_a, Role.ADMIN)
     key = settings.secret_key.get_secret_value()
     claims = jwt.decode(
         auth_headers(settings, user)["Authorization"].removeprefix("Bearer "),

@@ -100,15 +100,15 @@ async def client(app: FastAPI) -> AsyncIterator[httpx.AsyncClient]:
 
 
 @pytest.fixture
-async def acme(db: Database, settings: Settings) -> Tenant:
-    return await create_tenant(db, settings, "acme")
+async def org_a(db: Database, settings: Settings) -> Tenant:
+    return await create_tenant(db, settings, "org-a")
 
 
 @pytest.fixture
-async def globex(db: Database, settings: Settings) -> Tenant:
-    return await create_tenant(db, settings, "globex")
+async def org_b(db: Database, settings: Settings) -> Tenant:
+    return await create_tenant(db, settings, "org-b")
 
 
 @pytest.fixture
-def harness(db: Database, acme: Tenant, settings: Settings) -> Harness:
-    return Harness(db, acme, settings)
+def harness(db: Database, org_a: Tenant, settings: Settings) -> Harness:
+    return Harness(db, org_a, settings)

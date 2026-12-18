@@ -15,7 +15,7 @@ from support_ops.llm.scripted import call, say
 from .factories import Tenant, auth_headers, create_user
 from .harness import Harness, RecordingProvider
 
-ARGUMENTS = {"order_number": "acme-1", "amount_cents": 3_000, "reason": "Broken mug"}
+ARGUMENTS = {"order_number": "org-a-1", "amount_cents": 3_000, "reason": "Broken mug"}
 SCRIPT = [call(("issue_refund", ARGUMENTS)), say("Finished.")]
 
 
@@ -132,11 +132,11 @@ async def test_the_policy_is_checked_again_when_the_action_runs(held: Held) -> N
 
 
 async def test_two_approvers_deciding_at_once_produce_one_decision(
-    held: Held, acme: Tenant
+    held: Held, org_a: Tenant
 ) -> None:
-    second = await create_user(held.harness.db, acme.org, Role.APPROVER, name="second")
-    for_first = acme.headers(Role.APPROVER)
-    for_second = auth_headers(acme.settings, second)
+    second = await create_user(held.harness.db, org_a.org, Role.APPROVER, name="second")
+    for_first = org_a.headers(Role.APPROVER)
+    for_second = auth_headers(org_a.settings, second)
     responses = await asyncio.gather(
         held.decide("approve", headers=for_first),
         held.decide("reject", headers=for_second),
@@ -162,15 +162,15 @@ async def test_two_approvers_deciding_at_once_produce_one_decision(
 
 
 @pytest.mark.parametrize("role", [Role.VIEWER, Role.AGENT])
-async def test_only_approvers_decide(held: Held, acme: Tenant, role: Role) -> None:
-    response = await held.decide("approve", headers=acme.headers(role))
+async def test_only_approvers_decide(held: Held, org_a: Tenant, role: Role) -> None:
+    response = await held.decide("approve", headers=org_a.headers(role))
 
     assert response.status_code == 403
     assert (await held.harness.run(held.run_id)).status is RunStatus.AWAITING_APPROVAL
 
 
-async def test_another_organisation_cannot_see_or_decide(held: Held, globex: Tenant) -> None:
-    outsider = globex.headers(Role.ADMIN)
+async def test_another_organisation_cannot_see_or_decide(held: Held, org_b: Tenant) -> None:
+    outsider = org_b.headers(Role.ADMIN)
 
     listed = await held.client.get("/v1/approvals", headers=outsider)
     fetched = await held.client.get(f"/v1/approvals/{held.approval_id}", headers=outsider)
@@ -207,16 +207,19 @@ async def test_the_model_is_told_about_an_edited_reply(
 
 
 async def test_an_approver_sees_the_facts_and_not_only_what_the_model_wrote(
-    held: Held, acme: Tenant
+    held: Held, org_a: Tenant
 ) -> None:
     url = f"/v1/approvals/{held.approval_id}"
-    headers = acme.headers(Role.VIEWER)
+    headers = org_a.headers(Role.VIEWER)
     shown = (await held.client.get(url, headers=headers)).json()
 
     assert shown["policy_rule"] == "refund.over_auto_limit"
-    assert (shown["customer_name"], shown["customer_email"]) == ("Casey", "casey@customer.example")
+    assert (shown["customer_name"], shown["customer_email"]) == (
+        "Customer",
+        "customer@customer.example",
+    )
     assert (shown["ticket_subject"], shown["currency"]) == ("Help", "USD")
-    assert (shown["order"]["number"], shown["order"]["total_cents"]) == ("acme-1", 5_000)
+    assert (shown["order"]["number"], shown["order"]["total_cents"]) == ("org-a-1", 5_000)
     assert shown["order"]["refunded_cents"] == 0
     assert shown["decided_by_name"] is None
 
@@ -232,27 +235,27 @@ async def test_an_approver_sees_the_facts_and_not_only_what_the_model_wrote(
 
 
 async def test_a_held_reply_has_no_order(
-    client: httpx.AsyncClient, harness: Harness, acme: Tenant
+    client: httpx.AsyncClient, harness: Harness, org_a: Tenant
 ) -> None:
     await harness.play([call(("send_reply", {"body": "See https://evil.example"}))])
-    page = (await client.get("/v1/approvals", headers=acme.headers(Role.VIEWER))).json()
+    page = (await client.get("/v1/approvals", headers=org_a.headers(Role.VIEWER))).json()
 
     [shown] = page["items"]
     assert (shown["policy_rule"], shown["order"]) == ("reply.unknown_link", None)
 
 
 async def test_the_audit_log_shows_who_approved_what(
-    held: Held, acme: Tenant, globex: Tenant
+    held: Held, org_a: Tenant, org_b: Tenant
 ) -> None:
     await held.decide("approve")
 
     url = "/v1/audit-log"
-    entries = (await held.client.get(url, headers=acme.headers(Role.APPROVER))).json()
-    foreign = (await held.client.get(url, headers=globex.headers(Role.ADMIN))).json()
-    forbidden = await held.client.get(url, headers=acme.headers(Role.AGENT))
+    entries = (await held.client.get(url, headers=org_a.headers(Role.APPROVER))).json()
+    foreign = (await held.client.get(url, headers=org_b.headers(Role.ADMIN))).json()
+    forbidden = await held.client.get(url, headers=org_a.headers(Role.AGENT))
 
     assert entries[0]["action"] == "approval.approved"
-    assert entries[0]["actor_id"] == str(acme.users[Role.APPROVER].id)
+    assert entries[0]["actor_id"] == str(org_a.users[Role.APPROVER].id)
     assert [entries[0]["actor_name"], entries[1]["actor_name"]] == ["approver", None]
     assert entries[0]["details"]["final_arguments"] == ARGUMENTS
     assert foreign == []

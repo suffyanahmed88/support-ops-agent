@@ -30,36 +30,36 @@ async def test_every_table_has_forced_row_level_security(owner: AsyncConnection)
 async def test_a_query_without_a_filter_only_returns_the_callers_organisation(
     db: Database,
 ) -> None:
-    acme, globex = await create_org(db, "acme"), await create_org(db, "globex")
-    await create_user(db, acme, Role.ADMIN)
-    await create_user(db, globex, Role.ADMIN)
+    org_a, org_b = await create_org(db, "org-a"), await create_org(db, "org-b")
+    await create_user(db, org_a, Role.ADMIN)
+    await create_user(db, org_b, Role.ADMIN)
 
-    async with db.org_session(acme.id) as session:
+    async with db.org_session(org_a.id) as session:
         users = (await session.scalars(select(User))).all()
 
-    assert [user.org_id for user in users] == [acme.id]
+    assert [user.org_id for user in users] == [org_a.id]
 
 
 async def test_a_bulk_update_cannot_reach_another_organisation(db: Database) -> None:
-    acme, globex = await create_org(db, "acme"), await create_org(db, "globex")
-    victim = await create_user(db, globex, Role.VIEWER)
+    org_a, org_b = await create_org(db, "org-a"), await create_org(db, "org-b")
+    victim = await create_user(db, org_b, Role.VIEWER)
 
-    async with db.org_session(acme.id) as session:
+    async with db.org_session(org_a.id) as session:
         await session.execute(update(User).values(is_active=False))
 
-    async with db.org_session(globex.id) as session:
+    async with db.org_session(org_b.id) as session:
         assert (await session.get_one(User, victim.id)).is_active
 
 
 async def test_rows_cannot_be_written_into_another_organisation(db: Database) -> None:
-    acme, globex = await create_org(db, "acme"), await create_org(db, "globex")
+    org_a, org_b = await create_org(db, "org-a"), await create_org(db, "org-b")
 
     with pytest.raises(DBAPIError, match="row-level security"):
-        async with db.org_session(acme.id) as session:
+        async with db.org_session(org_a.id) as session:
             session.add(
                 User(
-                    org_id=globex.id,
-                    email="intruder@globex.example",
+                    org_id=org_b.id,
+                    email="intruder@org-b.example",
                     display_name="Intruder",
                     role=Role.ADMIN,
                     password_hash="unusable",
@@ -68,8 +68,8 @@ async def test_rows_cannot_be_written_into_another_organisation(db: Database) ->
 
 
 async def test_a_transaction_without_an_organisation_sees_nothing(db: Database) -> None:
-    acme = await create_org(db, "acme")
-    await create_user(db, acme, Role.ADMIN)
+    org_a = await create_org(db, "org-a")
+    await create_user(db, org_a, Role.ADMIN)
 
     async with db.engine.connect() as connection:
         assert (await connection.execute(text("SELECT * FROM users"))).all() == []
@@ -78,8 +78,8 @@ async def test_a_transaction_without_an_organisation_sees_nothing(db: Database) 
 async def test_the_organisation_does_not_leak_to_the_next_user_of_a_connection(
     db: Database,
 ) -> None:
-    acme = await create_org(db, "acme")
-    async with db.org_session(acme.id):
+    org_a = await create_org(db, "org-a")
+    async with db.org_session(org_a.id):
         pass
 
     async with db.engine.connect() as connection:
@@ -92,11 +92,11 @@ async def test_the_organisation_does_not_leak_to_the_next_user_of_a_connection(
 async def test_the_audit_log_is_append_only(
     db: Database, owner: AsyncConnection, statement: str
 ) -> None:
-    acme = await create_org(db, "acme")
-    async with db.org_session(acme.id) as session:
+    org_a = await create_org(db, "org-a")
+    async with db.org_session(org_a.id) as session:
         session.add(
             AuditEntry(
-                org_id=acme.id,
+                org_id=org_a.id,
                 actor_type=ActorType.SYSTEM,
                 action="test",
                 entity_type="organization",
@@ -106,7 +106,7 @@ async def test_the_audit_log_is_append_only(
         )
 
     with pytest.raises(DBAPIError, match="permission denied"):
-        async with db.org_session(acme.id) as session:
+        async with db.org_session(org_a.id) as session:
             await session.execute(text(statement))
     with pytest.raises(DBAPIError, match="append-only"):
         await owner.execute(text(statement))
@@ -126,14 +126,14 @@ async def test_a_role_that_bypasses_row_level_security_is_refused(
 
 
 async def test_a_snapshot_sees_one_moment_and_cannot_write(db: Database) -> None:
-    acme = await create_org(db, "acme")
+    org_a = await create_org(db, "org-a")
 
-    async with db.org_session(acme.id, snapshot=True) as session:
+    async with db.org_session(org_a.id, snapshot=True) as session:
         before = (await session.scalars(select(User.id))).all()
-        await create_user(db, acme, Role.VIEWER)
+        await create_user(db, org_a, Role.VIEWER)
         after = (await session.scalars(select(User.id))).all()
     with pytest.raises(DBAPIError, match="read-only transaction"):
-        async with db.org_session(acme.id, snapshot=True) as session:
+        async with db.org_session(org_a.id, snapshot=True) as session:
             await session.execute(update(User).values(is_active=False))
 
     assert before == after == []

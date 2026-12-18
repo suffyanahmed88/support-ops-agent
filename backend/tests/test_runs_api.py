@@ -20,11 +20,11 @@ async def open_ticket(client: httpx.AsyncClient, tenant: Tenant) -> str:
     return ticket_id
 
 
-async def test_simultaneous_starts_create_one_run(client: httpx.AsyncClient, acme: Tenant) -> None:
-    url = f"/v1/tickets/{await open_ticket(client, acme)}/runs"
+async def test_simultaneous_starts_create_one_run(client: httpx.AsyncClient, org_a: Tenant) -> None:
+    url = f"/v1/tickets/{await open_ticket(client, org_a)}/runs"
 
     responses = await asyncio.gather(
-        *(client.post(url, headers=acme.headers(Role.AGENT)) for _ in range(4))
+        *(client.post(url, headers=org_a.headers(Role.AGENT)) for _ in range(4))
     )
 
     assert sorted(response.status_code for response in responses) == [202, 409, 409, 409]
@@ -32,19 +32,21 @@ async def test_simultaneous_starts_create_one_run(client: httpx.AsyncClient, acm
     assert codes == {"run_already_active"}
 
 
-async def test_a_viewer_cannot_start_a_run(client: httpx.AsyncClient, acme: Tenant) -> None:
-    ticket_id = await open_ticket(client, acme)
+async def test_a_viewer_cannot_start_a_run(client: httpx.AsyncClient, org_a: Tenant) -> None:
+    ticket_id = await open_ticket(client, org_a)
 
-    response = await client.post(f"/v1/tickets/{ticket_id}/runs", headers=acme.headers(Role.VIEWER))
+    response = await client.post(
+        f"/v1/tickets/{ticket_id}/runs", headers=org_a.headers(Role.VIEWER)
+    )
 
     assert response.status_code == 403
 
 
 async def test_a_run_shows_every_step(
-    client: httpx.AsyncClient, harness: Harness, acme: Tenant
+    client: httpx.AsyncClient, harness: Harness, org_a: Tenant
 ) -> None:
     run = await harness.play([call(("get_customer", {})), say("Done.")])
-    headers = acme.headers(Role.VIEWER)
+    headers = org_a.headers(Role.VIEWER)
 
     detail = (await client.get(f"/v1/runs/{run.id}", headers=headers)).json()
     events = (await client.get(f"/v1/runs/{run.id}/events?after=2", headers=headers)).json()
@@ -59,10 +61,10 @@ async def test_a_run_shows_every_step(
 
 
 async def test_runs_are_invisible_to_other_organisations(
-    client: httpx.AsyncClient, harness: Harness, globex: Tenant
+    client: httpx.AsyncClient, harness: Harness, org_b: Tenant
 ) -> None:
     run = await harness.play([say("Done.")])
-    outsider = globex.headers(Role.ADMIN)
+    outsider = org_b.headers(Role.ADMIN)
 
     assert (await client.get("/v1/runs", headers=outsider)).json()["items"] == []
     for path in (f"/v1/runs/{run.id}", f"/v1/runs/{run.id}/events"):
@@ -72,7 +74,7 @@ async def test_runs_are_invisible_to_other_organisations(
 
 
 async def test_a_run_can_be_read_while_a_worker_is_writing_to_it(
-    client: httpx.AsyncClient, harness: Harness, acme: Tenant
+    client: httpx.AsyncClient, harness: Harness, org_a: Tenant
 ) -> None:
     """Steps and calls come from separate queries and must describe the same moment."""
     run_id = await harness.start()
@@ -82,7 +84,7 @@ async def test_a_run_can_be_read_while_a_worker_is_writing_to_it(
 
     async def read_until_done() -> None:
         while not worker.done():
-            response = await client.get(f"/v1/runs/{run_id}", headers=acme.headers(Role.VIEWER))
+            response = await client.get(f"/v1/runs/{run_id}", headers=org_a.headers(Role.VIEWER))
             assert response.status_code == 200
             for step in response.json()["steps"]:
                 assert len(step["tool_calls"]) == (0 if step["position"] == last else 2)
@@ -91,9 +93,9 @@ async def test_a_run_can_be_read_while_a_worker_is_writing_to_it(
 
 
 async def test_a_client_can_tell_that_a_script_plays_the_model(
-    client: httpx.AsyncClient, acme: Tenant
+    client: httpx.AsyncClient, org_a: Tenant
 ) -> None:
-    response = await client.get("/v1/environment", headers=acme.headers(Role.VIEWER))
+    response = await client.get("/v1/environment", headers=org_a.headers(Role.VIEWER))
 
     assert response.json() == {
         "model_provider": "scripted",
@@ -103,10 +105,12 @@ async def test_a_client_can_tell_that_a_script_plays_the_model(
 
 
 async def test_a_ticket_shows_the_replies_that_were_recorded(
-    client: httpx.AsyncClient, harness: Harness, acme: Tenant
+    client: httpx.AsyncClient, harness: Harness, org_a: Tenant
 ) -> None:
-    run = await harness.play([call(("send_reply", {"body": "Hello Casey"})), say("Done.")])
+    run = await harness.play([call(("send_reply", {"body": "Hello Customer"})), say("Done.")])
     url = f"/v1/tickets/{run.ticket_id}"
-    ticket = (await client.get(url, headers=acme.headers(Role.VIEWER))).json()
+    ticket = (await client.get(url, headers=org_a.headers(Role.VIEWER))).json()
 
-    assert [(r["body"], r["run_id"]) for r in ticket["replies"]] == [("Hello Casey", str(run.id))]
+    assert [(r["body"], r["run_id"]) for r in ticket["replies"]] == [
+        ("Hello Customer", str(run.id))
+    ]
